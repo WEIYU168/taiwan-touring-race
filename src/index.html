@@ -60,6 +60,7 @@ h1{margin:0;font-size:32px;font-weight:900;letter-spacing:.04em;line-height:1.1;
 .route li{display:flex;gap:10px;padding:3px 0 3px 10px;align-items:baseline}
 .route b{font-family:var(--num);font-size:14px;color:var(--line);width:5.2em;flex:none;font-variant-numeric:tabular-nums}
 .note{font-size:11.5px;color:var(--mute);line-height:1.6;margin:0}
+.note a{color:inherit}
 /* HUD */
 .hud{display:none;position:absolute;pointer-events:none;font-variant-numeric:tabular-nums}
 body.hud-on .hud{display:block}
@@ -214,7 +215,7 @@ body.hud-on #h-top{display:flex}
 <div id="menu"><div class="panel">
   <div class="brand"><span class="shield">139</span><div><h1><span id="rTitle">139 稜線</span> 房車賽</h1><small id="rSub"></small></div></div>
   <div class="grp"><span>路線</span><div class="seg" id="sRoute">
-    <button data-v="r139" aria-pressed="false">139 稜線<small>山稜・茶園　9.6 km</small></button><button data-v="kenting" aria-pressed="true">墾丁 台26<small>珊瑚礁海岸　9 km</small></button><button data-v="dapeng" aria-pressed="false">大鵬灣<small>潟湖・賽車場　8 km</small></button></div></div>
+    <button data-v="r139" aria-pressed="false">139 稜線<small>山稜・茶園　9.4&nbsp;km</small></button><button data-v="kenting" aria-pressed="true">墾丁 台26<small>珊瑚礁海岸　9&nbsp;km</small></button><button data-v="dapeng" aria-pressed="false">大鵬灣<small>潟湖・賽道　7.5&nbsp;km</small></button></div></div>
   <p class="tip-rotate">建議把手機橫放：畫面更寬、操作更順手（直式也可以玩）。</p>
   <p class="lede" id="rDesc"></p>
   <div class="grp"><span>模式</span><div class="seg" id="sMode">
@@ -230,9 +231,10 @@ body.hud-on #h-top{display:flex}
   <div class="grp"><span>車色</span><div class="sw" id="sLiv"></div></div>
   <div class="fsbox"><button id="bFull" hidden>全螢幕（手機、平板建議）</button><p id="fsTip" hidden>iPhone：點 Safari 的「分享」→「加入主畫面」，從主畫面開啟就是全螢幕。</p></div>
   <button id="go">出　發</button>
-  <p class="keys"><b>W</b><b>↑</b>油門　<b>S</b><b>↓</b>煞車／倒車　<b>A</b><b>D</b><b>←</b><b>→</b>轉向　<b>空白</b>手煞車<br>撞到第 9 次動力下降、第 10 次拋錨；吃到粉紅愛心可歸零<br><b>C</b>視角　<b>R</b>復位　<b>P</b>暫停　<b>M</b>靜音　<b>H</b>隱藏介面　拖曳畫面＝環景<br>手機／平板：左半邊左右滑動轉向，右側踏板煞車與油門</p>
+  <p class="keys"><b>W</b><b>↑</b>油門　<b>S</b><b>↓</b>煞車／倒車　<b>A</b><b>D</b><b>←</b><b>→</b>轉向　<b>空白</b>手煞車<br>撞到第 14 次動力下降、第 15 次拋錨；吃到粉紅愛心可歸零<br><b>C</b>視角　<b>R</b>復位　<b>P</b>暫停　<b>M</b>靜音　<b>H</b>隱藏介面　拖曳畫面＝環景<br>手機／平板：左半邊左右滑動轉向，右側踏板煞車與油門</p>
   <ol class="route" id="route"></ol>
   <p class="note" id="rNote"></p>
+  <p class="note">地圖資料 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>（ODbL）；高程 Terrain Tiles（Mapzen；SRTM、GMTED2010：U.S. Geological Survey，ETOPO1：U.S. NOAA）。</p>
 </div></div>
 
 <div class="card" id="result"><div class="in"><h2 id="resPos">完賽</h2><div id="resTime">00:00.00</div><p id="resBest"></p><p id="resAvg"></p><p id="resList"></p><div class="row"><button id="bMenu1">回選單</button><button class="pri" id="bAgain">再跑一次</button></div></div></div>

@@ -1,16 +1,19 @@
 // ───────────────────────── 程序化貼圖 ─────────────────────────
 const TEX = {};
 const CJK = '"Noto Sans TC","Noto Sans CJK TC","PingFang TC","Microsoft JhengHei","Heiti TC","Noto Sans CJK JP",sans-serif';
-function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c; }
+function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h || w; c.getContext('2d', { willReadFrequently: true }); return c; } // 貼圖都要讀回像素：用 CPU 畫布，省下每張從顯示卡搬回來的等待
 function canvasPixels(cv) { // 上下翻轉，使 v=1 對應畫布頂端
   const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data, o = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++) o.set(d.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
   return o;
 }
+const PNT = []; // 每個種子一張格點亂數表，免得每個像素重算雜湊
 function pnoise(x, y, per, seed) {
+  let t = PNT[seed];
+  if (!t || t.per !== per) { t = PNT[seed] = new Float64Array(per * per); t.per = per; for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) t[j * per + i] = hash2(i, j, seed); }
   const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
-  const w = (a, b) => hash2(((a % per) + per) % per, ((b % per) + per) % per, seed);
-  return lerp(lerp(w(ix, iy), w(ix + 1, iy), ux), lerp(w(ix, iy + 1), w(ix + 1, iy + 1), ux), uy);
+  const x0 = ((ix % per) + per) % per, x1 = x0 + 1 < per ? x0 + 1 : 0, y0 = (((iy % per) + per) % per), j0 = y0 * per, j1 = y0 + 1 < per ? j0 + per : 0;
+  const a = t[j0 + x0], c = t[j1 + x0]; return lerp(a + (t[j0 + x1] - a) * ux, c + (t[j1 + x1] - c) * ux, uy);
 }
 function pfbm(u, v, base, oct, seed) { let s = 0, a = 0.5, n = 0, f = base; for (let o = 0; o < oct; o++) { s += a * pnoise(u * f, v * f, f, seed + o * 13); n += a; a *= 0.5; f *= 2; } return s / n; }
 const stretch = (v, k = 1.7) => sat((v - 0.5) * k + 0.5);
@@ -21,7 +24,7 @@ function buildNoiseTex() {
     const u = x / S, v = y / S, o = (y * S + x) * 4;
     d[o] = stretch(pfbm(u, v, 4, 5, 1)) * 255; d[o + 1] = stretch(pfbm(u, v, 8, 4, 2)) * 255; d[o + 2] = stretch(pfbm(u, v, 16, 3, 3)) * 255; d[o + 3] = stretch(pfbm(u, v, 32, 2, 4), 1.4) * 255;
   }
-  TEX.noise = texFromData(S, S, d, {});
+  TEX.noise = texFromData(S, S, d, { aniso: false });
 }
 
 function pixCanvas(S, fn) {
@@ -65,7 +68,17 @@ function buildGroundTex() {
   // 5 白色標線磨損遮罩（灰階）
   { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 9, 4, 61), m = hash2(px, py, 63); const g = sat(0.55 + n * 0.8 + (m - 0.5) * 0.35) * 255; o[0] = o[1] = o[2] = g; });
     L.push(c); }
-  TEX.ground = texArray(L, S, S, {});
+  // 6 貝殼砂：淺金色細砂、風紋與碎貝殼
+  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 5, 4, 71), m = hash2(px, py, 73), rp = Math.sin((v * 22 + pfbm(u, v, 4, 3, 72) * 5) * TAU); const g = 0.88 + n * 0.16 + (m - 0.5) * 0.1 + rp * 0.022; o[0] = 214 * g; o[1] = 192 * g; o[2] = 150 * g; });
+    const x = c.getContext('2d');
+    for (let i = 0; i < 700; i++) { const px = R() * S, py = R() * S, r = 0.5 + R() * R() * 2.2, t = R(); x.fillStyle = t < 0.55 ? 'rgba(246,238,220,0.7)' : t < 0.8 ? 'rgba(150,118,84,0.5)' : 'rgba(92,84,72,0.45)'; wrapDo(S, px, py, 5, (X, Y) => { x.beginPath(); x.ellipse(X, Y, r, r * 0.6, i, 0, TAU); x.fill(); }); }
+    L.push(c); }
+  // 7 隆起珊瑚礁：灰黑色、坑洞密布的石灰岩
+  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 5, 5, 81), q = Math.abs(pfbm(u, v, 9, 4, 82) - 0.5) * 2, h = pfbm(u, v, 26, 3, 83), m = hash2(px, py, 84); let g = 0.5 + n * 0.5 + (m - 0.5) * 0.12; g *= 0.55 + 0.6 * smooth(0.02, 0.22, q); if (h > 0.6) g *= 1 - smooth(0.6, 0.72, h) * 0.6; o[0] = 118 * g; o[1] = 112 * g; o[2] = 100 * g; });
+    const x = c.getContext('2d');
+    for (let i = 0; i < 520; i++) { const px = R() * S, py = R() * S, r = 1.5 + R() * R() * 9; wrapDo(S, px, py, 14, (X, Y) => { const gr = x.createRadialGradient(X, Y, 0, X, Y, r); gr.addColorStop(0, 'rgba(16,15,13,0.75)'); gr.addColorStop(0.7, 'rgba(24,22,19,0.4)'); gr.addColorStop(1, 'rgba(24,22,19,0)'); x.fillStyle = gr; x.fillRect(X - r, Y - r, r * 2, r * 2); x.strokeStyle = 'rgba(196,188,170,0.22)'; x.lineWidth = 1; x.beginPath(); x.arc(X, Y, r * 0.8, 3.4, 5.6); x.stroke(); }); }
+    L.push(c); }
+  TEX.ground = texArray(L, S, S, {}); PNT.length = 0;
 }
 
 // 葉片圖層（顏色 + 遮罩）
@@ -82,7 +95,7 @@ function mkLeafLayer(S, base, seed, fn) {
     line(x0, y0, x1, y1, w, col) { for (let k = 0; k < 2; k++) { const ctx = k ? m : c; ctx.strokeStyle = k ? '#fff' : col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke(); } },
     curve(x0, y0, cx, cy, x1, y1, w, col) { for (let k = 0; k < 2; k++) { const ctx = k ? m : c; ctx.strokeStyle = k ? '#fff' : col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo(cx, cy, x1, y1); ctx.stroke(); } },
     dot(x, y, r, col) { for (let k = 0; k < 2; k++) { const ctx = k ? m : c; ctx.fillStyle = k ? '#fff' : col; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); } },
-    fillAll() { m.fillStyle = '#fff'; m.fillRect(0, 0, S, S); }, c, S
+    fillAll() { m.fillStyle = '#fff'; m.fillRect(0, 0, S, S); }, c, m, S
   };
   fn(P, mulberry32(seed));
   const cd = c.getImageData(0, 0, S, S).data, md = m.getImageData(0, 0, S, S).data, o = new Uint8Array(S * S * 4);
@@ -90,7 +103,7 @@ function mkLeafLayer(S, base, seed, fn) {
   return o;
 }
 const rgb = (r, g, b) => `rgb(${r | 0},${g | 0},${b | 0})`;
-const LEAF = { BROAD: 0, ACACIA: 1, TERM: 2, LYCHEE: 3, PALM: 4, BAMBOO: 5, CYPRESS: 6, BANANA: 7, GRASS: 8, SILVER: 9, PINE: 10, SHRUB: 11, TEA: 12, BARK: 13, RING: 14, FLOWER: 15 };
+const LEAF = { BROAD: 0, ACACIA: 1, TERM: 2, LYCHEE: 3, PALM: 4, BAMBOO: 5, CYPRESS: 6, BANANA: 7, GRASS: 8, SILVER: 9, PINE: 10, SHRUB: 11, TEA: 12, BARK: 13, RING: 14, FLOWER: 15, NEEDLE: 16, FEATHER: 17, SWORD: 18, FROND: 19, HIBIS: 20, SCRUB: 21, STONE: 22, TURF: 23 };
 function buildLeafTex() {
   const S = 256, L = [];
   const cluster = (P, R, n, len, wid, colFn, twig, spread = 0.36) => {
@@ -169,11 +182,56 @@ function buildLeafTex() {
   L.push(mkLeafLayer(S, rgb(150, 150, 140), 15, (P, R) => { P.fillAll(); for (let y = 0; y < S; y += 16) { P.c.fillStyle = `rgba(60,60,52,${0.35 + R() * 0.3})`; P.c.fillRect(0, y + (R() * 3 | 0), S, 2.5); } for (let i = 0; i < 200; i++) { P.c.fillStyle = `rgba(${R() < 0.5 ? '90,100,70' : '200,200,190'},${R() * 0.25})`; P.c.fillRect(R() * S, R() * S, 2 + R() * 6, 6 + R() * 30); } }));
   // 15 花叢（九重葛桃紅）
   L.push(mkLeafLayer(S, rgb(70, 100, 40), 16, (P, R) => cluster(P, R, 170, 14, 6, R => { const g = 0.7 + R() * 0.5; return R() < 0.55 ? [rgb(196 * g, 40 * g, 110 * g), null] : [rgb(56 * g, 100 * g, 34 * g), null]; }, rgb(60, 50, 30), 0.44)));
+  // 16 木麻黃：下垂的細針狀小枝
+  L.push(mkLeafLayer(S, rgb(84, 98, 70), 17, (P, R) => {
+    for (let t = 0; t < 30; t++) { const x0 = S * (0.12 + R() * 0.76), y0 = S * (0.04 + R() * 0.42), l = S * (0.3 + R() * 0.34), sw = (R() - 0.5) * 46, g0 = 0.72 + R() * 0.5;
+      P.curve(x0, y0, x0 + sw * 0.2, y0 + l * 0.5, x0 + sw, y0 + l, 1.5, rgb(96 * g0, 92 * g0, 66 * g0));
+      for (let i = 0; i < 17; i++) { const f = i / 17, x = x0 + sw * f * f, y = y0 + l * f, g = g0 * (0.85 + R() * 0.35), nl = 26 + R() * 26, a = PI / 2 + (R() - 0.5) * 1.15; P.line(x, y, x + Math.cos(a) * nl * 0.55, y + Math.sin(a) * nl, 1.15, rgb(78 * g, 98 * g, 62 * g)); } }
+  }));
+  // 17 銀合歡：二回羽狀複葉
+  L.push(mkLeafLayer(S, rgb(96, 116, 64), 18, (P, R) => {
+    for (let t = 0; t < 15; t++) { const a = R() * TAU, r = Math.sqrt(R()) * S * 0.3, x0 = S / 2 + Math.cos(a) * r, y0 = S / 2 + Math.sin(a) * r, la = a + (R() - 0.5) * 1.4, l = 58 + R() * 30, g = 0.75 + R() * 0.45;
+      P.line(x0, y0, x0 + Math.cos(la) * l, y0 + Math.sin(la) * l, 1.2, rgb(120, 124, 80));
+      for (let k = 0; k < 6; k++) { const f = 0.2 + k * 0.15, px = x0 + Math.cos(la) * l * f, py = y0 + Math.sin(la) * l * f; for (const sd of [-1, 1]) { const pa = la + sd * 1.1, pl = 30 - k * 2; for (let i = 0; i < 9; i++) { const q = i / 9, qx = px + Math.cos(pa) * pl * q, qy = py + Math.sin(pa) * pl * q; for (const e of [-1, 1]) P.leaf(qx, qy, 7.5, 1.7, pa + e * 1.25, rgb(92 * g, 122 * g, 58 * g), null); } } } }
+  }));
+  // 18 劍形葉（林投、瓊麻）：葉面中肋、淺色鋸齒邊
+  L.push(mkLeafLayer(S, rgb(92, 116, 66), 19, (P, R) => {
+    P.fillAll(); const c = P.c, g = c.createLinearGradient(0, 0, 0, S); g.addColorStop(0, rgb(158, 164, 108)); g.addColorStop(0.09, rgb(92, 118, 66)); g.addColorStop(0.47, rgb(74, 102, 54)); g.addColorStop(0.5, rgb(146, 156, 100)); g.addColorStop(0.53, rgb(80, 108, 58)); g.addColorStop(0.91, rgb(96, 122, 70)); g.addColorStop(1, rgb(158, 164, 108)); c.fillStyle = g; c.fillRect(0, 0, S, S);
+    const e = c.createLinearGradient(0, 0, S, 0); e.addColorStop(0, 'rgba(60,70,30,0.35)'); e.addColorStop(0.4, 'rgba(60,70,30,0)'); e.addColorStop(0.86, 'rgba(150,130,70,0)'); e.addColorStop(1, 'rgba(158,132,74,0.8)'); c.fillStyle = e; c.fillRect(0, 0, S, S);
+    for (let i = 0; i < 120; i++) { c.fillStyle = `rgba(${R() < 0.5 ? '40,60,28' : '180,186,130'},${R() * 0.12})`; c.fillRect(0, R() * S, S, 1 + R() * 2); }
+  }));
+  // 19 椰子葉的半邊：中軸在底、細長小葉往外伸
+  L.push(mkLeafLayer(S, rgb(74, 98, 48), 20, (P, R) => {
+    P.line(0, S - 3, S, S - 3, 7, rgb(146, 146, 84));
+    for (let i = 0; i < 66; i++) { const f = i / 66, x = 3 + f * (S - 26), len = S * 0.96 * Math.sin(Math.min(1, f * 2.1 + 0.2) * PI / 2) * (1 - 0.62 * Math.pow(f, 2.6)) * (0.88 + R() * 0.14), dx = 12 + f * 26 + (R() - 0.5) * 9, g = 0.72 + R() * 0.5, dry = R() < 0.05;
+      const col = dry ? rgb(158 * g, 136 * g, 72 * g) : rgb(72 * g, 100 * g, 42 * g);
+      for (let k = 0; k < 2; k++) { const ctx = k ? P.m : P.c; ctx.fillStyle = k ? '#fff' : col; ctx.beginPath(); ctx.moveTo(x - 1.9, S - 2); ctx.quadraticCurveTo(x + dx * 0.35 - 2.2, S - len * 0.55, x + dx, S - 2 - len); ctx.quadraticCurveTo(x + dx * 0.35 + 2.4, S - len * 0.5, x + 2.1, S - 2); ctx.fill(); }
+      if (!dry && i % 2) { P.c.strokeStyle = rgb(112 * g, 136 * g, 74 * g); P.c.lineWidth = 0.7; P.c.beginPath(); P.c.moveTo(x, S - 2); P.c.quadraticCurveTo(x + dx * 0.35, S - len * 0.52, x + dx, S - 2 - len); P.c.stroke(); } }
+  }));
+  // 20 黃槿：心形大葉、零星黃花
+  L.push(mkLeafLayer(S, rgb(66, 94, 44), 21, (P, R) => {
+    for (let i = 0; i < 74; i++) { const a = R() * TAU, r = Math.sqrt(R()) * S * 0.4, x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r, g = 0.68 + R() * 0.55, sz = 13 + R() * 9, la = R() * TAU, col = rgb(62 * g, 96 * g, 42 * g);
+      for (let k = 0; k < 2; k++) { const ctx = k ? P.m : P.c; ctx.save(); ctx.translate(x, y); ctx.rotate(la); ctx.fillStyle = k ? '#fff' : col; ctx.beginPath(); ctx.moveTo(-sz * 0.55, 0); ctx.bezierCurveTo(-sz * 1.05, -sz * 1.05, sz * 0.5, -sz * 1.05, sz * 1.15, 0); ctx.bezierCurveTo(sz * 0.5, sz * 1.05, -sz * 1.05, sz * 1.05, -sz * 0.55, 0); ctx.fill(); if (!k) { ctx.strokeStyle = rgb(104 * g, 130 * g, 74 * g); ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(-sz * 0.5, 0); ctx.lineTo(sz, 0); ctx.moveTo(-sz * 0.4, 0); ctx.lineTo(sz * 0.4, -sz * 0.6); ctx.moveTo(-sz * 0.4, 0); ctx.lineTo(sz * 0.4, sz * 0.6); ctx.stroke(); } ctx.restore(); } }
+    { const x = S * 0.62, y = S * 0.4; for (let k = 0; k < 5; k++) P.dot(x + Math.cos(k * 1.257) * 2.6, y + Math.sin(k * 1.257) * 2.6, 2.8, rgb(206, 180, 78)); }
+  }));
+  // 21 草海桐：倒卵形肉質葉、輪生成簇
+  L.push(mkLeafLayer(S, rgb(92, 122, 56), 22, (P, R) => {
+    for (let t = 0; t < 26; t++) { const a = R() * TAU, r = Math.sqrt(R()) * S * 0.39, x = S / 2 + Math.cos(a) * r, y = S / 2 + Math.sin(a) * r, n = 7 + (R() * 4 | 0), g0 = 0.72 + R() * 0.4;
+      for (let i = 0; i < n; i++) { const la = i / n * TAU + R() * 0.4, g = g0 * (0.85 + R() * 0.3), l = 19 + R() * 8; P.leaf(x + Math.cos(la) * 2, y + Math.sin(la) * 2, l, 6.6, la, rgb(76 * g, 104 * g, 48 * g), rgb(104 * g, 128 * g, 70 * g)); } }
+  }));
+  // 22 石灰岩（不透明）
+  L.push(mkLeafLayer(S, rgb(140, 135, 122), 23, (P, R) => { P.fillAll(); const im = P.c.getImageData(0, 0, S, S), d = im.data;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const u = x / S, v = y / S, n = pfbm(u, v, 5, 5, 211), q = Math.abs(pfbm(u, v, 8, 4, 212) - 0.5) * 2, h = pfbm(u, v, 24, 3, 213); let g = (0.42 + n * 0.62) * (0.5 + 0.6 * smooth(0.02, 0.2, q)); if (h > 0.6) g *= 0.62; const o = (y * S + x) * 4; d[o] = 150 * g; d[o + 1] = 143 * g; d[o + 2] = 126 * g; }
+    P.c.putImageData(im, 0, 0); }));
+  // 23 海風草原：半青半黃的短草
+  L.push(mkLeafLayer(S, rgb(118, 120, 66), 24, (P, R) => {
+    for (let i = 0; i < 120; i++) { const x0 = S * (0.08 + R() * 0.84), a = (R() - 0.5) * 1.2 + 0.18, h = S * (0.3 + R() * 0.62), g = 0.68 + R() * 0.55, t = R(); P.curve(x0, S - 2, x0 + Math.sin(a) * h * 0.25, S - h * 0.6, x0 + Math.sin(a) * h * 0.8, S - h, 1.7 + R() * 1.4, t < 0.42 ? rgb(168 * g, 150 * g, 88 * g) : rgb(92 * g, 114 * g, 52 * g)); }
+  }));
   TEX.leaf = texArray(L, S, S, { wrap: gl.CLAMP_TO_EDGE });
 }
 
 // ───────────────────────── 建物、標誌貼圖 ─────────────────────────
-const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TILE_G: 5, CORR: 6, STEEL: 7, DOOR: 8, FRIEZE: 9, STONE: 10, GLASS: 11, WIN: 12, CHEV: 13, SPEED: 14, WARN: 15, SHIELD: 16, KM0: 17, KM1: 18, DIR: 19, BROWN: 20, PLAQUE: 21, SHOPSIGN: 22, INFO: 23, BROWN2: 28, WARN3: 30, ARROWB: 31, TMA: 32, ROADWORK: 33, BANNER2: 29, BANNER: 24, LIGHT: 25, WARN2: 26, TILEWALL: 27 };
+const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TILE_G: 5, CORR: 6, STEEL: 7, DOOR: 8, FRIEZE: 9, STONE: 10, GLASS: 11, WIN: 12, CHEV: 13, SPEED: 14, WARN: 15, SHIELD: 16, KM0: 17, KM1: 18, DIR: 19, BROWN: 20, PLAQUE: 21, SHOPSIGN: 22, INFO: 23, BROWN2: 28, WARN3: 30, ARROWB: 31, TMA: 32, ROADWORK: 33, BANNER2: 29, BANNER: 24, LIGHT: 25, WARN2: 26, TILEWALL: 27, KSIGN: 34, LSIGN: 35, SHOPO: 36, FACADE2: 37, GATEPL: 38, BOARD: 39, TYRE: 40, CANVAS: 41, WOOD: 42 };
 function buildPropTex() {
   const S = 512, L = [], R = mulberry32(4242);
   const C = () => { const c = mkCanvas(S); return [c, c.getContext('2d')]; };
@@ -293,14 +351,48 @@ function buildPropTex() {
     x.fillStyle = '#111'; x.beginPath(); x.moveTo(ox + 128 + sg * 46, 236); x.lineTo(ox + 128 + sg * 16, 214); x.lineTo(ox + 128 + sg * 16, 258); x.fill(); } L.push(c);
   // 31 箭頭標誌板（黑底黃色燈點，向左箭頭）
   [c, x] = C(); x.fillStyle = '#0b0b0b'; x.fillRect(0, 0, S, S); x.strokeStyle = '#333'; x.lineWidth = 10; x.strokeRect(5, 5, S - 10, S - 10);
-  { const pts = []; for (let i = 0; i <= 12; i++) pts.push([120 + i * 26, 256]); for (let i = 1; i <= 6; i++) { pts.push([96 + i * 26, 256 - i * 24]); pts.push([96 + i * 26, 256 + i * 24]); }
-    x.fillStyle = '#ffcc33'; for (const p of pts) { x.beginPath(); x.arc(p[0], p[1], 10, 0, TAU); x.fill(); } } L.push(c);
+  for (let k = 0; k < 3; k++) for (let i = -5; i <= 5; i++) { const px = 74 + k * 128 + Math.abs(i) * 21, py = 256 + i * 40; x.fillStyle = '#ffcc33'; x.beginPath(); x.ellipse(px, py, 13, 19, 0, 0, TAU); x.fill(); x.fillStyle = '#fff3c4'; x.beginPath(); x.ellipse(px, py, 6, 9, 0, 0, TAU); x.fill(); } L.push(c); // 三道向左的 V 形燈
   // 32 緩衝墊黃黑斜紋
   [c, x] = C(); x.fillStyle = '#111'; x.fillRect(0, 0, S, S); x.fillStyle = '#f5c400'; for (let k = -4; k < 8; k++) { x.beginPath(); x.moveTo(k * 128, 0); x.lineTo(k * 128 + 64, 0); x.lineTo(k * 128 + 64 + S, S); x.lineTo(k * 128 + S, S); x.fill(); } noiseOver(x, 0.05, 2000); L.push(c);
   // 33 事故／施工告示（左：道路維護；右：前方事故）
   [c, x] = C(); x.clearRect(0, 0, S, S);
   x.fillStyle = '#f08c1e'; x.fillRect(8, 120, 240, 272); x.strokeStyle = '#111'; x.lineWidth = 8; x.strokeRect(16, 128, 224, 256); text(x, '道路維護', 128, 196, 46, '#111', '800'); text(x, '車道縮減', 128, 262, 46, '#111', '800'); text(x, '請往左', 128, 330, 40, '#111', '800');
   x.fillStyle = '#f6c40e'; x.fillRect(264, 120, 240, 272); x.strokeRect(272, 128, 224, 256); text(x, '前方事故', 384, 196, 46, '#111', '800'); text(x, '路面油漬', 384, 262, 46, '#d6221f', '800'); text(x, '請靠右', 384, 330, 40, '#111', '800'); L.push(c);
+  // 34、35 橫式店招（2 欄 × 8 列）：34 墾丁、35 山線與東港
+  for (const D of [
+    [['墾丁海鮮', '#c8281e', '#fff'], ['芒果冰', '#f7b51c', '#7a1f0a'], ['浮潛・潛水', '#0e6ea8', '#fff'], ['泳裝 海灘褲', '#e85a8a', '#fff'], ['炭烤大魷魚', '#1c1c1e', '#ffc83a'], ['南洋料理', '#2f7a4c', '#fff3cf'], ['海景民宿', '#f3f0e6', '#14588c'], ['鹽酥雞', '#e8501e', '#fff'], ['熱帶水果', '#6aa52c', '#fff'], ['伴手禮', '#8a1a22', '#f8d979'], ['衝浪教學', '#18a0a8', '#fff'], ['椰子汁', '#f3ead2', '#2f6a2c'], ['海灘酒吧 BAR', '#2a1c4a', '#7ff0e0'], ['烤肉串', '#3a1a10', '#ff9a3a'], ['滷味', '#b01818', '#fff'], ['機車出租', '#1d4f9a', '#fff']],
+    [['土雞城', '#b5482a', '#fff'], ['茶行', '#0f6b3c', '#f6e7a8'], ['土鳳梨酥', '#f2c021', '#7a2a0a'], ['檳榔 飲料', '#d6221f', '#fff'], ['機車行', '#1d4f9a', '#fff'], ['五金行', '#f3ecd8', '#b01818'], ['早餐店', '#f08c1e', '#fff'], ['雜貨店', '#3c7a26', '#fff'], ['現撈海產', '#0e6ea8', '#fff'], ['櫻花蝦', '#e8607a', '#fff'], ['便當', '#c8281e', '#ffe9a0'], ['理髮', '#f3f0e6', '#14588c'], ['藥局', '#1f8a4d', '#fff'], ['冬瓜茶', '#6b4a22', '#fff3cf'], ['麵店', '#8a1a22', '#f8d979'], ['農產行', '#2f6a2c', '#fff']]]) {
+    [c, x] = C(); x.fillStyle = '#ddd'; x.fillRect(0, 0, S, S);
+    D.forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 64; x.fillStyle = d[1]; x.fillRect(ox, oy, 256, 64); x.fillStyle = 'rgba(255,255,255,0.14)'; x.fillRect(ox, oy, 256, 9); x.fillStyle = 'rgba(0,0,0,0.22)'; x.fillRect(ox, oy + 57, 256, 7); x.strokeStyle = d[2]; x.lineWidth = 2; x.globalAlpha = 0.6; x.strokeRect(ox + 6, oy + 5, 244, 54); x.globalAlpha = 1; text(x, d[0], ox + 128, oy + 34, 41, d[2], '800', 'center', 226); });
+    L.push(c);
+  }
+  // 36 營業中的店面（2×2）：玻璃門服飾、海鮮攤、飲料吧、超商
+  [c, x] = C(); x.fillStyle = '#d8d3c8'; x.fillRect(0, 0, S, S);
+  for (let k = 0; k < 4; k++) { const ox = (k % 2) * 256, oy = (k / 2 | 0) * 256; x.save(); x.beginPath(); x.rect(ox, oy, 256, 256); x.clip();
+    const g = x.createLinearGradient(0, oy + 40, 0, oy + 256); g.addColorStop(0, ['#6a5a48', '#74604a', '#5a4a52', '#a8b4b8'][k]); g.addColorStop(1, ['#2a241e', '#322a20', '#241c24', '#4a565c'][k]); x.fillStyle = g; x.fillRect(ox + 10, oy + 40, 236, 216);
+    x.fillStyle = 'rgba(255,240,200,0.95)'; for (let i = 0; i < 4; i++) x.fillRect(ox + 28 + i * 56, oy + 50, 34, 5);
+    for (let r = 0; r < 3; r++) { x.fillStyle = 'rgba(230,220,200,0.55)'; x.fillRect(ox + 20, oy + 112 + r * 42, 216, 4); for (let i = 0; i < 17; i++) { const h = 14 + R() * 22, hue = [[210, 90, 70], [80, 150, 190], [230, 190, 70], [90, 160, 90], [220, 220, 210], [190, 80, 130]][R() * 6 | 0], b = 0.45 + R() * 0.5; x.fillStyle = rgb(hue[0] * b, hue[1] * b, hue[2] * b); x.fillRect(ox + 22 + i * 12.6, oy + 112 + r * 42 - h, 10, h); } }
+    if (k === 0 || k === 3) { x.fillStyle = 'rgba(190,215,225,0.2)'; x.fillRect(ox + 10, oy + 40, 236, 216); x.fillStyle = '#c6cacc'; for (const q of [10, 88, 164, 240]) x.fillRect(ox + q, oy + 40, 6, 216); x.fillRect(ox + 10, oy + 40, 236, 6); x.fillStyle = 'rgba(255,255,255,0.16)'; x.beginPath(); x.moveTo(ox + 110, oy + 40); x.lineTo(ox + 160, oy + 40); x.lineTo(ox + 90, oy + 256); x.lineTo(ox + 40, oy + 256); x.fill(); }
+    else { x.fillStyle = k === 1 ? '#c9d4d8' : '#8a5a34'; x.fillRect(ox + 16, oy + 196, 224, 60); x.fillStyle = k === 1 ? '#eef4f6' : '#b8824e'; x.fillRect(ox + 12, oy + 188, 232, 11); for (let i = 0; i < 12; i++) { const b = 0.6 + R() * 0.5, h = k === 1 ? [225, 110, 90] : [240, 200, 90]; x.fillStyle = rgb(h[0] * b, h[1] * b, h[2] * b); x.beginPath(); x.ellipse(ox + 28 + i * 18, oy + 184, 9, 6, 0, 0, TAU); x.fill(); } }
+    x.fillStyle = '#b8b2a4'; x.fillRect(ox, oy, 256, 40); x.fillRect(ox, oy, 10, 256); x.fillRect(ox + 246, oy, 10, 256); x.restore(); }
+  L.push(c);
+  // 37 陽台立面（落地窗、欄杆、曬衣）
+  [c, x] = C(); x.fillStyle = '#e4e0d6'; x.fillRect(0, 0, S, S); for (let r = 0; r < 32; r++) for (let k = -1; k < 8; k++) { const g = 0.9 + R() * 0.12; x.fillStyle = rgb(236 * g, 230 * g, 218 * g); x.fillRect(k * 64 + (r % 2) * 32 + 1, r * 16 + 1, 62, 14); }
+  { const g = x.createLinearGradient(0, 70, 0, 440); g.addColorStop(0, '#20282c'); g.addColorStop(1, '#3c4648'); x.fillStyle = g; x.fillRect(60, 66, 392, 404); const w = x.createLinearGradient(0, 100, 0, 440); w.addColorStop(0, '#7f9cab'); w.addColorStop(0.5, '#3e5662'); w.addColorStop(1, '#22303a'); x.fillStyle = w; x.fillRect(92, 108, 328, 340); x.fillStyle = '#d4d8d8'; for (const q of [88, 252, 416]) x.fillRect(q, 104, 9, 344); x.fillRect(88, 104, 336, 9); x.fillStyle = 'rgba(240,236,220,0.6)'; x.fillRect(100, 116, 70, 330); x.fillStyle = 'rgba(255,255,255,0.13)'; x.beginPath(); x.moveTo(300, 112); x.lineTo(370, 112); x.lineTo(300, 446); x.lineTo(262, 446); x.lineTo(262, 260); x.fill(); }
+  x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(60, 66, 392, 34); streaks(x, 14, 0.13); noiseOver(x, 0.035, 2200); L.push(c);
+  // 38 牌樓匾額 2（2×2，橫式）
+  [c, x] = C(); x.clearRect(0, 0, S, S);
+  ['墾丁國家公園', '鵝鑾鼻', '大鵬灣', '139'].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 256; x.fillStyle = '#173f7c'; x.fillRect(ox + 4, oy + 86, 248, 84); x.strokeStyle = '#e8c04a'; x.lineWidth = 7; x.strokeRect(ox + 9, oy + 91, 238, 74); text(x, d, ox + 128, oy + 131, d.length > 4 ? 38 : 52, '#f7dc7a', '800', 'center', 220); }); L.push(c);
+  // 39 賽道看板（2×4，通用字樣）
+  [c, x] = C(); [['TAIWAN TOURING CUP', '#0b6b3a', '#fff'], ['大鵬灣國際賽車場', '#c8181c', '#fff'], ['SPEED  FORMOSA', '#101216', '#f6c40e'], ['139 RIDGE RACING', '#f4f4f0', '#0b3f8a'], ['南台灣賽車節', '#0e5ea8', '#fff'], ['APEX', '#f6c40e', '#111'], ['安全第一 SAFETY', '#f4f4f0', '#c8181c'], ['PIT LANE', '#22262c', '#7fd6ff']].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 128; x.fillStyle = d[1]; x.fillRect(ox, oy, 256, 128); x.fillStyle = d[2]; x.globalAlpha = 0.9; x.beginPath(); x.moveTo(ox, oy + 104); x.lineTo(ox + 256, oy + 88); x.lineTo(ox + 256, oy + 98); x.lineTo(ox, oy + 116); x.fill(); x.globalAlpha = 1; text(x, d[0], ox + 128, oy + 52, 34, d[2], '800', 'center', 232); }); noiseOver(x, 0.03, 1200); L.push(c);
+  // 40 輪胎牆
+  [c, x] = C(); x.fillStyle = '#0c0c0d'; x.fillRect(0, 0, S, S);
+  for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) { const ox = k * 128, oy = r * 128, paint = r === 1 ? '#d8d6d0' : r === 2 ? '#b8201c' : '#26272a'; const g = x.createLinearGradient(ox, 0, ox + 128, 0); g.addColorStop(0, '#050505'); g.addColorStop(0.5, paint); g.addColorStop(1, '#050505'); x.fillStyle = g; x.beginPath(); x.roundRect(ox + 3, oy + 6, 122, 116, 34); x.fill(); x.fillStyle = 'rgba(0,0,0,0.5)'; for (let q = 0; q < 6; q++) x.fillRect(ox + 8, oy + 28 + q * 13, 112, 3); }
+  noiseOver(x, 0.08, 3500); L.push(c);
+  // 41 帆布棚（白底直條，條紋由頂點色上色）
+  [c, x] = C(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); for (let k = 0; k < 8; k += 2) { x.fillStyle = '#5c5c5c'; x.fillRect(k * 64, 0, 64, S); } streaks(x, 12, 0.12); noiseOver(x, 0.04, 2000); L.push(c);
+  // 42 仿木（水泥仿木欄杆、木棧道）
+  [c, x] = C(); x.fillStyle = '#86684a'; x.fillRect(0, 0, S, S); for (let i = 0; i < 420; i++) { const b = 0.55 + R() * 0.6; x.fillStyle = `rgba(${120 * b | 0},${90 * b | 0},${62 * b | 0},0.35)`; x.fillRect(0, R() * S, S, 1 + R() * 5); } for (let k = 0; k < 8; k++) { x.fillStyle = 'rgba(20,12,6,0.5)'; x.fillRect(0, k * 64, S, 4); } L.push(c);
   TEX.prop = texArray(L, S, S, { flipV: true }); // 翻正：否則牌樓匾額、路牌、橫幅、店招的字全是倒的
 }
 

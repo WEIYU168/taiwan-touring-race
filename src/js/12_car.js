@@ -1,4 +1,5 @@
 // ───────────────────────── 房車模型、材質、毀損與車主 ─────────────────────────
+// 曲面與零件的建構在 12b_carmesh.js；這裡是車款資料、著色器、繪製。
 const CARGEO = { L: 4.56, zf: 2.28, wb: 2.7, zw: 1.36, track: 0.80, wr: 0.33 };
 // 毀損變形：uDent[i] = (局部座標 xyz, 強度)；uDmg = (全毀程度, 撞擊次數/10, 是否變形, 拋錨)
 const CAR_DEFORM = `
@@ -31,268 +32,354 @@ vec3 deformCar(vec3 p){
   }
   return q;
 }`;
-const CAR_VS = (d) => GLSL_HEAD + d + CAR_DEFORM + `
-layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aUV; layout(location=3) in vec4 aCol;
+const CAR_VS = GLSL_HEAD + CAR_DEFORM + `
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aUV; layout(location=3) in vec4 aCol; layout(location=4) in vec4 aExt;
 uniform mat4 uModel;
-out vec3 vW; out vec3 vN; out vec3 vO; out vec3 vON; out vec3 vUV; out vec4 vCol; out float vDent;
-void main(){ vec3 p = deformCar(aPos); vec4 w = uModel * vec4(p, 1.); vW = w.xyz; vN = mat3(uModel) * aNrm; vO = aPos; vON = aNrm; vUV = aUV; vCol = aCol; vDent = dentW; gl_Position = uViewProj * w; }`;
-const CAR_FS = GLSL_HEAD + GLSL_LIGHT + `
-in vec3 vW; in vec3 vN; in vec3 vO; in vec3 vON; in vec3 vUV; in vec4 vCol; in float vDent; out vec4 oCol;
-uniform vec3 uBody, uAccent; uniform vec4 uP; // mode, spin/plate, brake, speed
-uniform float uInside; uniform vec4 uDmg; uniform sampler2D uTex0;
-uniform vec4 uCab, uCab2, uCarOpt; // 車款：(cabF, roofF, roofR, cabR)、(B柱, D柱)、(封閉水箱罩, 鍍鉻水箱罩, 玻璃車頂)
-float sdBox(vec2 p, vec2 c, vec2 h){ vec2 d = abs(p-c)-h; return max(d.x, d.y); }
-float sl(float x){ float w = fwidth(x)*1.2 + .0025; return 1. - smoothstep(.0035, .0035 + w, abs(x)); }
-float boxm(vec2 p, vec2 c, vec2 h){ float d = sdBox(p, c, h); return 1. - smoothstep(-.002, .002 + fwidth(d), d); }
+out vec3 vW; out vec3 vN; out vec3 vO; out vec3 vON; out vec3 vUV; out vec4 vCol; out vec4 vExt; out float vDent;
+void main(){ vec3 p = deformCar(aPos); vec4 w = uModel * vec4(p, 1.); vW = w.xyz; vN = mat3(uModel) * aNrm; vO = aPos; vON = aNrm; vUV = aUV; vCol = aCol; vExt = aExt; vDent = dentW; gl_Position = uViewProj * w; }`;
+// 模式 uP.x：0 車身、1 車輪、2 零件／內裝／車主、4 愛心、5 車窗玻璃、6 燈殼外罩、7 旋轉模糊的輪面、8 車底接地陰影
+// 依用途拆成三個較小的著色器（PART 0 車身、1 零件／車輪／內裝／車主／愛心、2 半透明層），可同時編譯，開機快很多
+const CAR_FS = part => GLSL_HEAD + GLSL_LIGHT + '#define PART ' + part + `
+in vec3 vW; in vec3 vN; in vec3 vO; in vec3 vON; in vec3 vUV; in vec4 vCol; in vec4 vExt; in float vDent; out vec4 oCol;
+uniform mat4 uModel;
+uniform vec3 uBody, uAccent; uniform vec4 uP;   // 模式、內裝旗標、煞車、速度
+uniform float uInside; uniform vec4 uDmg; uniform sampler2D uTex0, uTex1;
+uniform vec4 uCab, uCab2, uCarOpt;              // (cabF, roofF, roofR, cabR)、(B 柱, C 柱, 掀背, 尾燈段數)、(純電車頭, 鍍鉻, 玻璃車頂, 塗裝樣式)
+uniform vec4 uGeo;                              // 車身輪廓總長、軸距半長、車側底緣、細節（2 近、1 中、0 遠）
+uniform vec4 uQ[14]; uniform float uQr[7];      // 開口：0 水箱罩、1 下進氣、2 側進氣、3 頭燈、4 排氣、5／6 尾燈
+uniform vec4 uTs[6]; uniform vec3 uNum;         // 尾燈燈條（四個數＝線段）、車號兩位數、車牌編號
+#define GR(f) (length(vec2(dFdx(f), dFdy(f))) + 1e-7)
+#define AA(f) clamp((f)/GR(f) + .5, 0., 1.)
+#define LN(f, w) lnf(f, GR(f), w)
+float mpp;
+#define CN(p, f) textureLod(uNoise, p, max(log2(mpp*256.*f), 0.))
+float lnf(float f, float g, float w){ float wp = w/mpp; return clamp(.5*wp + .5 - abs(f)/g, 0., 1.) * min(1., wp*1.3); }
+float bx(float d){ return clamp(.5 - d/mpp, 0., 1.); }
+float sdBox(vec2 p, vec2 h){ vec2 d = abs(p) - h; return length(max(d, 0.)) + min(max(d.x, d.y), 0.); }
+float sdSeg(vec2 p, vec2 a, vec2 b){ vec2 q = p - a, e = b - a; return length(q - e*clamp(dot(q, e)/max(dot(e, e), 1e-6), 0., 1.)); }
+float qd(int i, vec2 p){
+  vec2 v[4]; v[0] = uQ[i*2].xy; v[1] = uQ[i*2].zw; v[2] = uQ[i*2+1].xy; v[3] = uQ[i*2+1].zw;
+  float d = dot(p - v[0], p - v[0]), s = 1.;
+  for(int k = 0, j = 3; k < 4; j = k, k++){
+    vec2 e = v[j] - v[k], w = p - v[k], b = w - e*clamp(dot(w, e)/dot(e, e), 0., 1.); d = min(d, dot(b, b));
+    bvec3 c = bvec3(p.y >= v[k].y, p.y < v[j].y, e.x*w.y > e.y*w.x); if(all(c) || all(not(c))) s = -s;
+  }
+  return s*sqrt(d) - uQr[i];
+}
+vec4 dcal(vec2 uv, vec4 cell){ vec2 q = clamp(uv, 0., 1.); float in1 = step(abs(uv.x - .5), .5)*step(abs(uv.y - .5), .5); return textureLod(uTex1, cell.xy + q*cell.zw, max(log2(mpp*640.), 0.)) * in1; }
+vec4 spon(float i){ return vec4(mod(i, 2.)*.5, .4375 + floor(i*.5)*.0625, .5, .0625); }
+float digits(vec2 uv){ // uv 0..1：兩位數
+  float k = step(.5, uv.x), n = k > .5 ? uNum.y : uNum.x; vec2 q = vec2(uv.x*2. - k, uv.y); return dcal(q, vec4(n*.1, 0., .1, .15625)).a;
+}
+float num3(vec2 uv, float v){ float x = uv.x*3., k = floor(x); v = floor(v + .5); if(x < 0. || k > 2. || (k < 1. && v < 100.) || (k < 2. && v < 10.)) return 0.; float f = fract(x); return step(.09, f)*step(f, .97)*dcal(vec2(f, uv.y), vec4(mod(floor(v/pow(10., 2. - k)), 10.)*.1, 0., .1, .15625)).a; }
+// 塗裝樣式：0 後段斜切色塊、1 下緣弧線、2 中央雙條紋、3 腰線細條
+vec3 scheme(vec3 p, float sideS, bool cab, float qx, vec3 base){
+  float acc = 0., pin = 0., top = 1. - sideS, x1 = p.x, ax = abs(p.x), st = uCarOpt.w, lo = cab ? 0. : 1.;
+  if(st < .5){ float dg = p.z + (p.y - .5)*.62; acc = sideS*max(bx(dg + 1.02), max(bx(abs(dg + .9) - .035), bx(abs(dg + .795) - .014))); acc = max(acc, top*max(bx(abs(x1 - .27) - .085), bx(abs(x1 - .4) - .014))); }
+  else if(st < 1.5){ float yl = .33 + .15*smoothstep(1.9, -2.3, p.z) + .018*sin(p.z*2.3), dl = p.y - yl; acc = bx(dl)*lo; pin = bx(abs(dl - .026) - .0055)*lo; acc = max(acc, top*bx(ax - (.05 + .2*smoothstep(uCab.x, 2.2, p.z)))*step(uCab.x - .1, p.z)); }
+  else if(st < 2.5){ acc = max(top*bx(abs(ax - .15) - .085), sideS*bx(abs(p.y - .285) - .03)*lo); }
+  else { float yl = .66 + .055*smoothstep(1.8, -2.2, p.z); acc = sideS*max(bx(abs(p.y - yl) - .011), bx(abs(p.y - yl + .032) - .0045))*lo; }
+  return mix(mix(base, uAccent, acc), vec3(.8), pin);
+}
+// 環境反射：天空、雲、樹林剪影、路面
+vec3 envAt(vec3 R, float rough){
+  vec3 up = skyAt(normalize(vec3(R.x, max(R.y, .015), R.z)));
+  float cl = smoothstep(.46, .74, texture(uNoise, R.xz/(max(R.y, 0.) + .32)*.085 + uCam.w*.0004).r) * smoothstep(.03, .3, R.y) * (1. - rough);
+  up = mix(up, up*.55 + uSunCol.rgb*.085 + uAmbSky.rgb*.3, cl*.6);
+  float az = atan(R.x, R.z);
+  float hz = .035 + .09*texture(uNoise, vec2(az*.9 + vW.x*.004, .37 + vW.z*.004)).r + .05*texture(uNoise, vec2(az*3.1, .71)).g;
+  float band = smoothstep(hz + .012 + rough*.3, hz - .004 - rough*.1, R.y);
+  vec3 tree = mix(uAmbGnd.rgb*.55, skyAt(vec3(R.x, .03, R.z))*.35, .35) + uSunCol.rgb*.02;
+  up = mix(up, tree, band*.85);
+  up = mix(up, vec3(.03,.06,.025)*(uAmbSky.rgb + uSunCol.rgb*.1)*3., uAmbGnd.w * smoothstep(-.1, .5, R.y) * (.6 + .4*texture(uNoise, R.xz*1.3 + vW.xz*.02).r));
+  vec3 road = uSunCol.rgb*max(uSun.y, 0.)*.05 + uAmbSky.rgb*.055;
+  return mix(road, up, smoothstep(-.05 - rough*.6, .015 + rough*.4, R.y));
+}
+// 車窗範圍：x＝玻璃、y＝黑色窗框、z＝擋風玻璃、w＝上緣遮陽帶
+vec4 glassAt(){
+  float hb = vExt.x, hp = vExt.y, qx = vExt.z, zs = vExt.w; vec4 r = vec4(0.);
+  if(hp > 0.){
+    float d = min(min(hb - .02, hp - .03), min(uCab.x - .2 - zs, zs - (uCab.w + .12 + hb*.4)));
+    float pb = min(abs(zs - uCab2.x) - .036, abs(zs - uCab2.y) - .02);
+    r.x = step(0., min(d, pb)); r.y = step(-.017, min(min(hb - .02, hp - .03), min(uCab.x - .05 - zs, zs - (uCab.w + .12 + hb*.4))));
+  } else if(qx < 1.02){
+    float dw = min(min((.915 - qx)*.6, zs - (uCab.y + .03 + .045*qx*qx)), (uCab.x - .035) - zs);
+    float dr = min(min((.89 - qx)*.6, (uCab.z - .035 - .03*qx*qx) - zs), zs - (uCab.w + .075));
+    float dg = uCarOpt.z > .5 ? min(min(min((.86 - qx)*.6, (uCab.y - .03) - zs), zs - (uCab.z + .05)), abs(zs - (uCab.y + uCab.z)*.5) - .03) : -1.;
+    float m = max(max(dw, dr), dg); r.y = step(0., m); r.x = step(.024, m); r.z = step(0., dw);
+    r.w = dw > 0. ? 1. - step(uCab.y + .165 + .045*qx*qx, zs) : 0.;
+  }
+  return r;
+}
 void main(){
-  vec3 n = normalize(vN); vec3 V = normalize(uCam.xyz - vW);
+  vec3 n = normalize(vN + vec3(0., 1e-6, 0.)); vec3 V = normalize(uCam.xyz - vW);
   bool back = !gl_FrontFacing; if(back) n = -n;
-  vec3 base = uBody; float rough = .26, metal = 0., clear = 1., emis = 0.; vec3 ecol = vec3(0.);
-  float glass = 0.;
-  if(uP.x < .5){
-    vec3 p = vO; float ax = abs(p.x);
-    // 輪拱開孔
-    float wz = abs(abs(p.z) - ${CARGEO.zw.toFixed(2)}); float wd = length(vec2(wz, p.y - .33));
-    if(vUV.x < .5 && ax > .55 && wd < .385) discard;
-    float lip = smoothstep(.43, .40, wd) * step(vUV.x, .5) * step(.55, ax);
-    // 車窗
-    float gh = vUV.y;
-    float side = step(.5, vUV.x) * step(vUV.x, 1.5);
-    float top = step(1.5, vUV.x);
-    float sgA = side * smoothstep(.16,.22,gh) * smoothstep(.93,.86,gh) * smoothstep(uCab.x - .19, uCab.x - .27, p.z + (1.-gh)*.4) * smoothstep(uCab.w + .2, uCab.w + .28, p.z - (1.-gh)*.3);
-    float bpil = (1. - smoothstep(.05,.03,abs(p.z - uCab2.x))) * (1. - smoothstep(.06,.04,abs(p.z - uCab2.y)));
-    float sg = sgA * bpil;
-    float ws = top * smoothstep(uCab.y + .08, uCab.y + .14, p.z) * smoothstep(uCab.x - .01, uCab.x - .07, p.z) * smoothstep(.62,.56,ax + (p.z - uCab.y - .08)*.08);
-    float rs = top * smoothstep(uCab.w + .04, uCab.w + .1, p.z) * smoothstep(uCab.z - .02, uCab.z - .08, p.z) * smoothstep(.6,.54,ax);
-    float gr = uCarOpt.z * top * smoothstep(uCab.z + .08, uCab.z + .14, p.z) * smoothstep(uCab.y - .02, uCab.y - .08, p.z) * smoothstep(.5,.44,ax);
-    glass = max(max(sg, gr), max(ws, rs));
-    if(uInside > .5 && glass > .5) discard;
-    if(back){ oCol = vec4(fogged(vec3(.012), vW), 1.); return; }
-    float up = smoothstep(.45, .7, vON.y), sideS = 1. - smoothstep(.35, .6, abs(vON.y)), body = 1. - glass;
-    // 塗裝：側面斜紋、車頂與引擎蓋飾條、車號圓
-    float stripe = smoothstep(.02,.0, abs(p.y - .52 - p.z*.07) - .09) * (1.-top) * step(p.y, .9);
-    float roofS = top * smoothstep(.02,.0, ax - .16) * step(uCab.z + .04, p.z) * step(p.z, uCab.y + .08) * (1. - uCarOpt.z);
-    float hoodS = up * smoothstep(.02,.0, ax - .16) * step(.86, p.z);
-    base = mix(base, uAccent, max(stripe, max(roofS, hoodS)));
-    float num = smoothstep(.2,.185, length(vec2(p.z + .28, p.y - .64))) * sideS * step(.8, ax);
-    base = mix(base, vec3(.92), num);
-    // 窗框黑色飾條與窗下鍍鉻
-    float trim = side * (sgA * (1. - bpil) + clamp(smoothstep(.1,.16,gh) * smoothstep(.97,.93,gh) * smoothstep(uCab.x - .13, uCab.x - .21, p.z + (1.-gh)*.4) * smoothstep(uCab.w + .12, uCab.w + .22, p.z - (1.-gh)*.3) - sgA, 0., 1.));
-    base = mix(base, vec3(.012), trim); rough = mix(rough, .35, trim);
-    float chrome = side * smoothstep(.115,.13,gh) * smoothstep(.16,.145,gh) * step(uCab.w + .2, p.z) * step(p.z, uCab.x - .23);
-    base = mix(base, vec3(.62), chrome); metal = max(metal, chrome);
-    // 面板縫
-    float seam = 0.; float sdA = sideS * step(.45, ax) * step(.27, p.y) * step(p.y, .9);
-    seam = max(seam, sl(p.z - .86) * sdA);
-    seam = max(seam, sl(p.z + .04) * sdA);
-    seam = max(seam, sl(p.z + .98 - (p.y - .3)*.12) * sdA);
-    seam = max(seam, sl(p.y - .31) * sideS * step(-.98, p.z) * step(p.z, .86) * step(.45, ax));
-    seam = max(seam, up * sl(p.z - 1.0) * step(ax, .74));
-    seam = max(seam, up * sl(ax - .74) * step(1.0, p.z));
-    seam = max(seam, up * sl(p.z - uCab.w) * step(ax, .72) * step(p.y, 1.1));
-    seam = max(seam, up * sl(ax - .72) * step(p.z, uCab.w));
-    seam = max(seam, sl(p.z - 1.92 + (p.y - .4)*.15) * (1. - up) * step(p.y, .75));
-    seam = max(seam, sl(p.z + 1.95) * (1. - up) * step(p.y, .8));
-    // 油箱蓋（右後）
-    float fuel = length(vec2(p.z + 1.3, p.y - .72));
-    seam = max(seam, sl(fuel - .075) * step(p.x, -.6) * sideS);
-    base *= 1. - seam*.75*body;
-    // 門把
-    float hdl = (boxm(vec2(p.z, p.y), vec2(.26, .775), vec2(.075, .014)) + boxm(vec2(p.z, p.y), vec2(-.72, .79), vec2(.075, .014))) * sideS * step(.6, ax);
-    base = mix(base, vec3(.02), hdl*.85); rough = mix(rough, .4, hdl);
-    // 前葉子板散熱孔、引擎蓋散熱孔
-    float fv = sideS * step(.6, ax) * boxm(vec2(p.z, p.y), vec2(1.02, .52), vec2(.1, .07)) * step(.45, fract((p.z - .92)/.04));
-    float hv = up * boxm(vec2(p.z, ax), vec2(1.55, .34), vec2(.18, .11)) * step(.5, fract((p.z - 1.37)/.035));
-    base = mix(base, vec3(.008), max(fv, hv)); clear *= 1. - max(fv, hv);
-    // 側方向燈
-    float rep = sideS * step(.6, ax) * (1. - smoothstep(.0, .004 + fwidth(p.z), length(vec2(p.z - 1.66, (p.y - .62)*2.2)) - .03));
-    base = mix(base, vec3(.9,.42,.04), rep); ecol += vec3(1.,.45,.05) * rep * 1.2 * uMisc.y; emis = max(emis, rep);
-    // 黑色下擾流、前後進氣、蜂巢網
-    float low = smoothstep(.27,.25,p.y);
-    float grille = (1. - uCarOpt.x) * step(2.0, p.z) * smoothstep(.01,.0, sdBox(vec2(ax,p.y), vec2(0.,.42), vec2(.52,.13)));
-    float slot = uCarOpt.x * step(2.0, p.z) * smoothstep(.01,.0, sdBox(vec2(ax,p.y), vec2(0.,.33), vec2(.46,.012)));
-    float rearLow = step(p.z, -2.0) * smoothstep(.36,.34,p.y);
-    float blk = max(max(low, slot), max(grille, max(rearLow, lip)));
-    base = mix(base, vec3(.015), blk); rough = mix(rough, .7, blk); clear *= 1.-blk;
-    if(grille > .5){
-      vec2 g = vec2(p.x, p.y)/vec2(.042, .036); vec2 r = vec2(1., 1.732), h = r*.5;
-      vec2 a = mod(g, r) - h, b = mod(g - h, r) - h; vec2 gv = dot(a,a) < dot(b,b) ? a : b;
-      float hex = smoothstep(.36, .42, max(abs(gv.x)*.866 + abs(gv.y)*.5, abs(gv.y)));
-      base = mix(vec3(.002), vec3(.06), hex); metal = hex*.5;
-      if(uCarOpt.y > .5){ float bar = step(.55, fract(p.x/.045)); float fr = 1. - smoothstep(.0, .02, -sdBox(vec2(ax,p.y), vec2(0.,.42), vec2(.52,.13))); base = mix(vec3(.01), vec3(.72), max(bar*.9, fr)); metal = max(bar, fr)*.9; rough = .15; }
+  vec3 base = uBody; float rough = .3, metal = 0., clear = 1., paint = 0., occ = 1., tr = 0.; vec3 ecol = vec3(0.);
+  mpp = max(length(dFdx(vO)), length(dFdy(vO))) + 1e-6;
+  float dmg = uDmg.y;
+#if PART == 2
+  if(uP.x > 7.5){ // 接地陰影
+    float d = length(max(abs(vO.xz - vec2(0., .0)) - vec2(.6, uGeo.y + .45), 0.));
+    float w = exp(-dot(vec2(abs(vO.x) - .8, abs(vO.z) - uGeo.y)*vec2(5.5, 3.4), vec2(abs(vO.x) - .8, abs(vO.z) - uGeo.y)*vec2(5.5, 3.4)));
+    oCol = vec4(fogged(vec3(.004), vW), uP.y*clamp((1. - smoothstep(-.1, .55, d))*.62 + w*.4, 0., .86)); return;
+  }
+  if(uP.x > 6.5){ // 輪輻旋轉模糊
+    float r = vUV.y, st = texture(uNoise, vec2(r*9., .5)).r; vec3 c = vCol.rgb*(uSunCol.rgb*max(dot(n, uSun.xyz), 0.)*shadowAt(vW, n)*.8 + ambientL(n))*(.6 + .7*st) + envAt(reflect(-V, n), .5)*vCol.rgb*.5;
+    oCol = vec4(fogged(c, vW), uP.y*(r > .2 ? .92 : mix(.78, .5, smoothstep(.08, .18, r)))); return;
+  }
+  if(uP.x > 4.5){ // 車窗與燈殼：依反射率混合
+    float T = .86; float crk = 0.;
+    if(uP.x < 5.5){
+      vec4 g = glassAt(); if(vUV.z < .5 || g.x < .5 || g.w > .5) discard;
+      T = g.z > .5 ? .74 : vExt.y > 0. && vExt.w > uCab2.x ? .6 : .34;
+      float dw = clamp(vDent, 0., 1.6), k = clamp(max(max(smoothstep(.25, .65, dw), step(.55, dmg)*g.z), uDmg.x), 0., 1.);
+      if(k > .01){ float cn = CN(vO.xz*2.1 + vO.y*1.7, 2.7).r, cn2 = CN(vO.zy*3.3 + vO.x, 3.4).g; crk = clamp((1. - smoothstep(.0, .012, abs(cn - .5))) + (1. - smoothstep(.0, .01, abs(cn2 - .5))), 0., 1.)*k*.7 + k*uDmg.x*.22; }
     }
-    // 頭燈：投射鏡組 ＋ L 形日行燈
+    float ndv = clamp(dot(n, V), 0., 1.), F = .04 + .96*pow(1. - ndv, 5.), sh = shadowAt(vW, n); vec3 H = normalize(uSun.xyz + V);
+    vec3 c = envAt(reflect(-V, n), 0.)*F*mix(.7, 1., sh)*1.15 + uSunCol.rgb*sh*min(ggx(max(dot(n, H), 0.), .1)*F*.25, 6.);
+    float dust = dmg*.25*smoothstep(1.2, .4, vO.y);
+    float al = clamp(1. - T*(1. - F)*(1. - crk)*(1. - dust), .02, 1.);
+    c += (vec3(.5,.52,.54)*crk + vec3(.3,.25,.19)*dust*.6)*(uSunCol.rgb*.25*sh + ambientL(n)) + vec3(.004,.006,.006)*(1. - T);
+    oCol = vec4(fogged(c/al, vW), al); return;
+  }
+#else
+#if PART == 0
+  {
+    vec3 p = vO; float ax = abs(p.x), a = vUV.x, v = vUV.y, b = uGeo.x - a, zw = uGeo.y; bool cab = vUV.z > .5;
+    float wd = length(vec2(abs(p.z) - zw, p.y - .33));
+    if(!cab && v < .995 && ax > .45 && wd < .376) discard;
+    vec4 g = cab ? glassAt() : vec4(0.);
+    float slot = 0., hl = 0., dt = 1.;
+    if(!cab && v < .999){
+      if(a < 1.7){ vec2 q = vec2(a, p.y); float d = min(min(qd(0, q), qd(1, q)), qd(2, q)), dh = qd(3, q); if(uGeo.w > .5){ if(min(d, dh) < 0.) discard; } else { slot = step(d, 0.); hl = step(dh, 0.); } }
+      else if(b < 1.7){ vec2 q = vec2(b, p.y); float d = qd(4, q); if(uGeo.w > .5){ if(d < 0.) discard; } else slot = step(d, 0.); dt = min(qd(5, q), qd(6, q)); }
+    }
+    float glass = g.x*(1. - g.w);
+    if(glass > .5 && (uInside > .5 || uGeo.w > 1.5)) discard;
+    if(back){ vec3 c = cab ? vec3(.07,.07,.075)*(ambientL(n)*.42 + uSunCol.rgb*.014) : vec3(.006); oCol = vec4(fogged(c, vW), 1.); return; }
+    vec3 on = normalize(vON); float up = smoothstep(.5, .7, on.y), sideS = smoothstep(.5, .72, abs(on.x))*(1. - up), sg = sign(p.x), st = uCarOpt.w;
+    if(cab) sideS = max(sideS, step(0., vExt.y)); else if(p.z < 0.) sideS = (1. - up)*bx(.93 - b); else sideS = (1. - up)*bx(1.02 - a);
+    if(!cab && v < .97) sideS = p.z < 0. ? bx(.93 - b) : bx(1.02 - a);
+    float body = 1. - max(g.y, 0.), top = 1. - sideS;
+    // ── 塗裝
+    base = scheme(p, sideS, cab, vExt.z, base);
+    paint = 1.;
+    // ── 貼紙：車門號碼牌、贊助字樣、車頂車號、前擋遮陽帶
+    float lumB = dot(base, vec3(.3,.55,.15)); vec3 ink = lumB > .22 ? vec3(.012) : vec3(.82);
+    if(uGeo.w > .5){
+      if(sideS > .5 && !cab){
+        vec2 q = vec2((.37 - p.z)*sg, p.y - .5); float pn = bx(sdBox(q, vec2(.2, .125)) - .02);
+        base = mix(base, vec3(.86), pn); base = mix(base, uAccent*.9, bx(sdBox(q - vec2(0., .128), vec2(.2, .012)) - .004)*pn);
+        base = mix(base, vec3(.01), digits(vec2(q.x/.36 + .5, .5 - (q.y + .012)/.225))*pn);
+        vec2 r1 = vec2((-.5 - p.z)*sg/.62 + .5, .5 - (p.y - .57)/.0775), r2 = vec2((-.5 - p.z)*sg/.5 + .5, .5 - (p.y - .475)/.0625), r3 = vec2((0. - p.z)*sg/.66 + .5, .5 - (p.y - .285)/.0825);
+        float dk = max(max(dcal(r1, spon(uNum.z)).a, dcal(r2, spon(mod(uNum.z + 5., 14.))).a), dcal(r3, spon(mod(uNum.z + 9., 14.))).a);
+        base = mix(base, ink, dk);
+      }
+      if(sideS < .5 && cab && vExt.z < 1.){ // 車頂大車號：從後方看為正
+        float zc = uCab.y - .26; vec2 q = vec2(-p.x/.42 + .5, .5 - (p.z - zc)/.34); if(uCarOpt.z < .5){ float pn = bx(sdBox(vec2(p.x, p.z - zc), vec2(.23, .165)) - .03); base = mix(base, vec3(.86), pn*step(vExt.z, .9)); base = mix(base, vec3(.01), digits(q)*pn); }
+      }
+      if(top > .5 && !cab && p.z > 1.){ vec2 q = vec2(p.x/.62 + .5, .5 + (p.z - (uCab.x + .52))/.0775); base = mix(base, ink, dcal(q, spon(mod(uNum.z + 3., 14.))).a); }
+    }
+    // ── 面板縫：引擎蓋、行李箱、車門、保險桿、油箱蓋
+    float sd = sideS*(cab ? 0. : 1.)*step(v, .985), lo = cab ? 0. : 1.;
+    float zr = max(-zw + .33, -zw + sqrt(max(0., .2116 - (p.y - .33)*(p.y - .33))));
+    float hatch = uCab2.z, s0 = 0., w0 = .0052;
+    float fF = p.z - (zw - .49 + .03*smoothstep(.5, .28, p.y)), fB = p.z - uCab2.x + (p.y - .6)*.04, fR = p.z - zr, fS = p.y - (uGeo.z + .095);
+    float inD = step(fS, 0.) ; 
+    s0 = max(s0, LN(fF, w0)*sd*(1. - inD)); s0 = max(s0, LN(fB, w0)*sd*(1. - inD)); s0 = max(s0, LN(fR, w0)*sd*(1. - inD));
+    s0 = max(s0, LN(fS, w0)*sd*step(zr, p.z)*step(p.z, zw - .46));
+    float fH = v - 1.06, fN = v - 1.105; s0 = max(s0, LN(fH, w0)*lo*step(uCab.x - .06, p.z)*step(1.18, a)); s0 = max(s0, LN(fN, w0)*lo*step(a, 1.18));
+    float fJ = a - 1.18; s0 = max(s0, LN(fJ, w0)*lo*step(1.06, v)*step(v, 1.105));
+    float fT = v - 1.07, tz = step(p.z, uCab.w + .03); s0 = max(s0, LN(fT, w0)*lo*tz*step(b, 9.)*step(.62, b));
+    float bT = b - mix(.62, .7, hatch), yB = p.y - .6; s0 = max(s0, LN(bT, w0)*lo*step(.6, p.y)*step(b, 1.5)*step(v, 1.07)); s0 = max(s0, LN(yB, w0)*lo*step(b, zw > 0. ? 1.19 : 0.)*step(b, 1.5));
+    float fA = a - (1.13 + (p.y - .62)*.12); s0 = max(s0, LN(fA, w0)*lo*step(a, 1.5)*step(.6, p.y)*step(v, 1.));
+    vec2 fc = vec2(p.z + zw + .02, p.y - .82); float fu = sdBox(fc, vec2(.055, .045)) - .02; s0 = max(s0, LN(fu, w0)*sd*step(p.x, -.4));
+    float fG = vExt.z - .955; s0 = max(s0, (cab ? 1. : 0.)*LN(fG, .009)*step(vExt.y, 0.)*step(uCab.w + .1, vExt.w)*step(vExt.w, uCab.x - .12)*.7);
+    s0 = max(s0, (cab ? 1. : 0.)*uCab2.z*LN((vExt.w - uCab.z + .02), .008)*step(vExt.y, 0.));
+    base *= 1. - s0*.86*body; paint *= 1. - s0; clear *= 1. - s0*.8;
+    // ── 黑色飾板：車側下緣、後保桿下段、前下緣
+    float dk = max(sideS*bx(p.y - (uGeo.z + .055)), max(bx(p.y - .155)*step(a, 1.7), bx(p.y - mix(.352, uGeo.z + .1, smoothstep(.72, .84, b)))*step(b, 1.7)))*lo;
+    if(uCab2.w > 9.5) dk = max(dk, bx(wd - .425)*sideS*lo); // 跨界護弧
+    base = mix(base, vec3(.014), dk); rough = mix(rough, .6, dk); clear *= 1. - dk*.75; paint *= 1. - dk;
+    // 窗框黑色飾條（豪華款為鍍鉻）、擋風玻璃上緣字樣
+    if(g.y > .5){
+      base = vec3(.009); rough = .25; paint = 0.;
+      if(vExt.y > 0. && uCarOpt.y > .5 && vExt.x < .02){ base = vec3(.72); metal = 1.; rough = .12; }
+      if(g.w > .5){ base = st < .5 || st > 2.5 ? uAccent*.9 : vec3(.012); float l2 = dot(base, vec3(.3,.55,.15)); vec2 q = vec2(p.x/.78 + .5, (vExt.w - (uCab.y + .052 + .045*vExt.z*vExt.z))/.1); base = mix(base, l2 > .2 ? vec3(.012) : vec3(.86), dcal(q, vec4(0., .15625, .5, .09375)).a); }
+    }
+    if(glass > .5){ base = vec3(.006,.008,.01); rough = .1; paint = 0.; tr = 1.; }
+    // ── 遠景細節：開口與燈組直接上色
     float broke = max(step(.8, uDmg.x), smoothstep(.3, .7, vDent));
-    float hl = step(1.86, p.z) * smoothstep(.01,.0, sdBox(vec2(ax,p.y), vec2(.66,.675), vec2(.17,.05)));
-    if(hl > .5){
-      float pj = 1. - smoothstep(.028, .034, min(length(vec2(ax - .58, p.y - .668)), length(vec2(ax - .73, p.y - .668))));
-      float drl = max(1. - smoothstep(.006, .011, abs(p.y - .716)), (1. - smoothstep(.006, .011, abs(ax - .815))) * step(.64, p.y));
-      base = mix(vec3(.05,.055,.06), vec3(.8,.85,.9), pj); rough = .08; metal = .6;
-      ecol = (vec3(1.,.96,.88) * pj * (.8 + 5.*uMisc.y) + vec3(.9,.95,1.) * drl * 3.) * (1. - broke); emis = 1.;
-      base = mix(base, vec3(.25), broke*.6);
+    if(slot > .5){ base = vec3(.006); rough = .8; clear = 0.; paint = 0.; }
+    if(hl > .5){ base = vec3(.25,.27,.3); rough = .1; paint = 0.; ecol += vec3(1.,.97,.9)*(.6 + 4.5*uMisc.y)*(1. - broke); }
+    // ── 尾燈：燻黑燈殼內有立體燈條；煞車加亮，拋錨閃黃燈
+    float tl = AA(-dt);
+    if(tl > .01){
+      vec3 Vo = transpose(mat3(uModel))*V; vec3 tB = normalize(cross(vec3(0.,1.,0.), on)); if(tB.x*sg < 0.) tB = -tB; vec3 tY = cross(on, tB); if(tY.y < 0.) tY = -tY;
+      vec2 q = vec2(b, p.y) - vec2(dot(Vo, tB), dot(Vo, tY))/max(dot(Vo, on), .3)*.018; if(p.x*sg < 0.) q.x = -q.x;
+      float d = 9.; int ns = int(uCab2.w + .5); if(ns > 9) ns -= 10; for(int k = 0; k < 6; k++){ if(k >= ns) break; d = min(d, sdSeg(q, uTs[k].xy, uTs[k].zw)); }
+      float tube = 1. - smoothstep(.0055, .0055 + max(.003, mpp), d), halo = exp(-d*38.), hz = uDmg.w*step(.5, fract(uCam.w*1.4));
+      float rib = .5 + .5*smoothstep(.1, .5, abs(fract(q.x*62.) - .5));
+      vec3 lens = vec3(.11,.004,.006)*(.35 + .65*rib); vec3 em = vec3(1.,.035,.02)*(tube*(1.15 + 2.2*uMisc.y + 7.5*uP.z) + halo*(.07 + .3*uMisc.y + 1.5*uP.z));
+      em = mix(em, vec3(1.,.42,.02)*(tube*7. + halo*1.5), hz);
+      base = mix(base, lens, tl); paint *= 1. - tl; rough = mix(rough, .15, tl); metal *= 1. - tl; ecol += em*tl*(1. - broke*.75);
+      float rim = bx(abs(dt + .003) - .0025); base = mix(base, vec3(.008), rim);
     }
-    // 尾燈：燈組 ＋ 貫穿式燈條；拋錨時雙黃燈閃爍
-    float tl = step(p.z, -2.02) * smoothstep(.01,.0, sdBox(vec2(ax,p.y), vec2(.58,.85), vec2(.26,.04)));
-    float bar = step(p.z, -2.02) * (1. - smoothstep(.007, .012, abs(p.y - .9))) * step(ax, .6);
-    if(max(tl, bar) > .5){
-      float rows = .55 + .45*step(.5, fract((p.y - .81)/.026));
-      base = vec3(.3,.01,.01); rough = .12;
-      float hz = uDmg.w * step(.5, fract(uCam.w*1.4));
-      ecol = mix(vec3(1.,.04,.02) * (.5 + 2.*uMisc.y + 7.*uP.z) * rows, vec3(1.,.5,.03)*8., hz * tl) * (1. - broke*.7); emis = 1.;
+    // ── 毀損：刮痕、脫漆、灰塵、玻璃裂痕
+    float dw = clamp(vDent, 0., 1.6), wr = uDmg.x, bd = 1. - glass;
+    if(dw + wr + dmg > .004){ // 完好的車不必算刮痕與灰塵
+    float zone = smoothstep(.12, .55, dw) + wr*.5*smoothstep(.55, .75, CN(p.xz*.3 + p.y*.4, .5).b);
+    float sn = CN(vec2(p.z*.55 + p.x*.3, p.y*7.5), 7.5).a, sn2 = CN(vec2(p.z*.9 - p.x*.2, p.y*12.), 12.).g; float fa = clamp(mpp*7.5*9., 0., .3), fb = clamp(mpp*12.*9., 0., .3);
+    float lines = clamp((1. - smoothstep(.0, .03 + fa*1.5, abs(sn - .5))) + (1. - smoothstep(.0, .025 + fb*1.5, abs(sn2 - .5)))*.7, 0., 1.); lines = mix(lines, .18, smoothstep(.04, .14, max(fa, fb)));
+    float scr = clamp(zone, 0., 1.)*lines*bd; base = mix(base, vec3(.62,.62,.6), scr*.8); metal = max(metal, scr*.7); rough = mix(rough, .35, scr); paint *= 1. - scr;
+    float core = smoothstep(.55, 1.05, dw)*smoothstep(.42, .58, CN(p.zy*1.3 + p.x, 1.6).r)*bd; base = mix(base, vec3(.16,.16,.15), core*.9); rough = mix(rough, .8, core); clear *= 1. - core; paint *= 1. - core;
+    base *= 1. - smoothstep(.3, 1.3, dw)*.22*bd;
+    float dust = dmg*smoothstep(.75, .15, p.y)*(.45 + .55*CN(p.xz*2.3 + p.y, 2.5).g)*bd; base = mix(base, vec3(.3,.25,.19), dust*.6); clear *= 1. - dust*.6; paint *= 1. - dust*.7;
+    if(glass > .5){ float crk = clamp(max(max(smoothstep(.25, .65, dw), step(.55, dmg)*g.z), wr), 0., 1.), cn = CN(p.xz*2.1 + p.y*1.7, 2.7).r, cn2 = CN(p.zy*3.3 + p.x, 3.4).g; float cl = clamp((1. - smoothstep(.0, .012, abs(cn - .5))) + (1. - smoothstep(.0, .01, abs(cn2 - .5))), 0., 1.); base = mix(base, vec3(.55,.58,.6), cl*crk*.75 + crk*wr*.18); }
     }
-    if(glass > .5){ base = vec3(.012,.015,.018); rough = .06; }
-    // ── 毀損：撞擊處的細長刮痕與脫漆、全車灰塵、玻璃裂痕
-    float dw = clamp(vDent, 0., 1.6), wr = uDmg.x;
-    float zone = smoothstep(.12, .55, dw) + wr*.5*smoothstep(.55, .75, texture(uNoise, p.xz*.3 + p.y*.4).b);
-    float sn = texture(uNoise, vec2(p.z*.55 + p.x*.3, p.y*7.5)).a, sn2 = texture(uNoise, vec2(p.z*.9 - p.x*.2, p.y*12.)).g;
-    float fa = fwidth(sn), fb = fwidth(sn2);
-    float lines = clamp((1. - smoothstep(.0, .03 + fa*1.5, abs(sn - .5))) + (1. - smoothstep(.0, .025 + fb*1.5, abs(sn2 - .5)))*.7, 0., 1.);
-    lines = mix(lines, .18, smoothstep(.04, .14, max(fa, fb)));
-    float scr = clamp(zone, 0., 1.) * lines * body;
-    base = mix(base, vec3(.62,.62,.6), scr*.8); metal = max(metal, scr*.7); rough = mix(rough, .35, scr);
-    float core = smoothstep(.55, 1.05, dw) * smoothstep(.42, .58, texture(uNoise, p.zy*1.3 + p.x).r) * body;
-    base = mix(base, vec3(.16,.16,.15), core*.9); rough = mix(rough, .8, core); clear *= 1. - core;
-    base *= 1. - smoothstep(.3, 1.3, dw)*.22*body;
-    float dust = uDmg.y * smoothstep(.75, .15, p.y) * (.45 + .55*texture(uNoise, p.xz*2.3 + p.y).g) * body;
-    base = mix(base, vec3(.3,.25,.19), dust*.6); clear *= 1. - dust*.6;
-    if(glass > .5){
-      float crk = clamp(max(max(smoothstep(.25, .65, dw), step(.55, uDmg.y)*ws), wr), 0., 1.);
-      float cn = texture(uNoise, p.xz*2.1 + p.y*1.7).r, cn2 = texture(uNoise, p.zy*3.3 + p.x).g;
-      float cl = clamp((1. - smoothstep(.0, .012, abs(cn - .5))) + (1. - smoothstep(.0, .01, abs(cn2 - .5))), 0., 1.);
-      base = mix(base, vec3(.55,.58,.6), cl*crk*.75 + crk*wr*.18); rough = mix(rough, .35, crk*.4);
-    }
-    // 凹痕處改用面法線，呈現皺褶
-    float fw = clamp(dw*1.6 + wr*.5, 0., .85);
-    if(fw > .02){ vec3 fn = normalize(cross(dFdx(vW), dFdy(vW))); if(dot(fn, n) < 0.) fn = -fn; n = normalize(mix(n, fn, fw)); }
-  } else if(uP.x < 1.5){
-    // 車輪：vCol.a>.75 輪胎；否則輪圈面
-    if(vCol.a > .75){
-      base = vec3(.02); rough = .85; clear = 0.;
-      float r = length(vO.yz), an = atan(vO.y, vO.z);
-      float sw = step(.09, abs(vO.x)) * smoothstep(.262, .27, r) * smoothstep(.305, .297, r);
-      float letters = sw * step(.42, fract(an*11.)) * step(.8, fract(an*1.7 + .1)) ;
-      base += vec3(.2) * letters * (1. - clamp(abs(uP.w)*.05, 0., 1.));
-      base += .01*step(.5, fract(an*14. + vO.x*30.))*step(abs(vO.x), .09);
+    float fw = clamp(dw*1.6 + wr*.5, 0., .85); vec3 fn = cross(dFdx(vW), dFdy(vW));
+    if(fw > .02){ fn = normalize(fn); if(dot(fn, n) < 0.) fn = -fn; n = normalize(mix(n, fn, fw)); }
+    // 接地遮蔽：越靠近路面、越朝下越暗
+    occ = mix(.42, 1., smoothstep(.06, .62, p.y + on.y*.25)) * mix(.55, 1., smoothstep(.376, .45, wd));
+  }
+#else
+  if(uP.x < 2.5){
+    int m = vUV.z > .5 ? int(vUV.z + .5) : 0; bool cabin = uP.y > .5;
+    if(m == 0){ // 以頂點色 alpha 區分：霧面、亮面、金屬、賽車服、車色
+      base = pow(vCol.rgb, vec3(2.2)); rough = vCol.a > .8 ? .75 : .3; clear = vCol.a > .8 ? 0. : 1.;
+      if(vCol.a < .15){ base = uBody; paint = 1.; } else if(vCol.a < .25){ base = uBody*.8; rough = .85; clear = 0.; } else if(vCol.a < .35){ metal = .9; rough = .2; clear = 0.; }
     } else {
-      float r = length(vO.yz)/.235, an = atan(vO.y, vO.z), a = an + uP.y;
-      float blur = clamp(abs(uP.w)*.03, 0., 1.);
-      float sec = abs(fract(an*5./6.2831853 + .5) - .5);
-      float sw = (.035 - .012*r);
-      float sp = (1. - smoothstep(sw, sw + .012, abs(sec - .065))) * step(.28, r) * step(r, .9);
-      sp = mix(sp, .38, blur);
-      float hub = 1. - smoothstep(.27, .3, r);
-      float rim = smoothstep(.86, .9, r);
-      vec3 disc = mix(vec3(.02), vec3(.24,.23,.22), smoothstep(.34,.36,r)*smoothstep(.8,.78,r));
-      float holes = step(.82, texture(uNoise, vec2(r*3., an*1.6)).r) * smoothstep(.4,.45,r)*smoothstep(.76,.7,r);
-      disc *= 1. - holes*.7*(1. - blur);
-      float cal = smoothstep(.5,.6,r)*smoothstep(.82,.76,r)*smoothstep(.5,.38,abs(atan(sin(a - 1.1), cos(a - 1.1))));
-      disc = mix(disc, uAccent*.9, cal);
-      float m = max(sp, max(rim, hub));
-      base = mix(disc, vec3(.55,.55,.57), m); rough = mix(.5, .25, m); metal = m*.85; clear = 0.;
-      float nut = 0.; for(int k = 0; k < 5; k++){ float t = float(k)*1.2566 + .63; nut = max(nut, 1. - smoothstep(.028, .04, length(vec2(r*cos(an) - .19*cos(t), r*sin(an) - .19*sin(t))))); }
-      base = mix(base, vec3(.12), nut*hub*(1. - blur));
-      float cap = 1. - smoothstep(.09, .1, r);
-      base = mix(base, uAccent*.8, cap);
-      if(r > 1.) base = vec3(.02);
+      base = vCol.rgb;
+      if(m == 1){ // 蜂巢網
+        vec2 g = vUV.xy/vec2(.0235, .0205); vec2 r = vec2(1., 1.732), h = r*.5; vec2 aa = mod(g, r) - h, bb = mod(g - h, r) - h; vec2 gv = dot(aa, aa) < dot(bb, bb) ? aa : bb; float e = max(abs(gv.x), abs(gv.x)*.5 + abs(gv.y)*.866), w = max(fwidth(g.x)*1.4, .02);
+        float hx = smoothstep(.41 - w, .41 + w, e); base = mix(vec3(.0015), vec3(.03), mix(hx, .28, smoothstep(.35, .9, w))); rough = .35; clear = hx*.6; }
+      else if(m == 2){ float k = max(dot(n, V), 0.); base = mix(vec3(.12,.14,.17), vec3(.015,.02,.03), smoothstep(.55, .95, k)); rough = .06; ecol = vec3(1.,.95,.86)*(.05 + .22*smoothstep(.75, .6, k)*smoothstep(.35, .5, k) + pow(k, 1.5)*9.*uMisc.y)*(1. - step(.8, uDmg.x)); }
+      else if(m == 3){ base = vec3(.6); ecol = vec3(.93,.97,1.)*(2.1 + 1.6*uMisc.y)*vCol.r*(1. - step(.8, uDmg.x)); clear = .3; }
+      else if(m == 4){ base = vec3(.2,.005,.006); ecol = vec3(1.,.03,.02)*(.12 + 1.2*uMisc.y + 5.*uP.z); rough = .15; }
+      else if(m == 5){ base = vec3(.5,.16,.01); ecol = vec3(1.,.42,.03)*(.12 + uDmg.w*step(.5, fract(uCam.w*1.4))*7.); rough = .15; }
+      else if(m == 6){ vec2 g = (abs(vON.y) > .6 ? vO.xz : abs(vON.x) > .6 ? vO.zy : vO.xy)/.0105; vec2 c = floor(g); float tw = step(.5, fract((c.x + c.y*1.)*.25 + .01)); float f = smoothstep(.9, .3, fwidth(g.x)); base = vec3(mix(.017, mix(.008, .034, tw), f)); rough = .32; }
+      else if(m == 7){ metal = 1.; rough = .11; clear = 0.; }
+      else if(m == 8){ base = uAccent; paint = .6; }
+      else if(m == 9){ vec4 t = texture(uTex1, vUV.xy); if(t.a < .5) discard; if(vUV.y > .9){ base = t.rgb; } else { base = vec3(.72); metal = 1.; rough = .16; clear = 0.; } }
+      else if(m == 10){ // 輪胎：胎面溝紋、胎壁字樣
+        float r = vUV.y, ang = vUV.x; base = vec3(.0165); rough = .8; clear = 0.; float slow = 1. - clamp(abs(uP.w)*.09, 0., 1.);
+        if(r > .325){ float gx = abs(vO.x), gv = step(abs(gx - .028), .005) + step(abs(gx - .07), .005); float tk = step(.06, gx)*step(.86, fract(ang*46. + gx*3.)); base *= 1. - .75*clamp(gv + tk*slow, 0., 1.); }
+        else if(r > .24){ vec2 q = vec2(fract(ang*3.)*1.35 - .17, (.301 - r)/.03); base += vec3(.34)*dcal(q, spon(0.)).a*slow*step(0., vO.x) + vec3(.02)*step(abs(r - .262), .0016); }
+        base = mix(base, vec3(.12,.1,.08), dmg*.35); }
+      else if(m == 11){ metal = .92; rough = vCol.r < .2 ? .3 : .24; clear = vCol.r < .2 ? .8 : .25; base = mix(base, vec3(.2,.17,.13), dmg*.4); }
+      else if(m == 12){ float r = vUV.y, ang = vUV.x*6.2831853; float hole = 0.; for(int k = 0; k < 3; k++){ float rr = .104 + float(k)*.024, s = floor((ang + float(k)*.18)/.5236 + .5)*.5236 - float(k)*.18; hole = max(hole, 1. - smoothstep(.0045, .0065, length(vec2(r*cos(ang - s) - rr, r*sin(ang - s))))); }
+        base = vec3(.42,.41,.4)*(.8 + .3*texture(uNoise, vec2(r*14., .3)).r)*(1. - hole*.92); metal = .85*(1. - hole); rough = .34; clear = 0.; ecol = vec3(1.,.18,.02)*uP.z*smoothstep(35., 60., uP.w)*.35*(1. - hole); }
+      else if(m == 13){ base = dot(uAccent, vec3(1.)) < .15 || dot(uAccent, vec3(.333)) > .6 ? vec3(.55,.012,.012) : uAccent; rough = .35; }
+      else if(m == 14){ metal = .8; rough = .4; clear = 0.; float r = vUV.y; base *= mix(.35, 1., smoothstep(.02, .22, abs(fract(vUV.x*5.) - .5))) * step(r, .3); }
+      else if(m == 15){ vec2 c = vec2(mod(uNum.z, 2.), floor(mod(uNum.z, 8.)/2.)); base = texture(uTex0, (c + vUV.xy)/vec2(2., 4.)).rgb*.85; rough = .4; clear = .35; base = mix(base, vec3(.3,.25,.19), dmg*.4); ecol = vec3(.5)*base*uMisc.y*.8; }
+      else if(m == 16){ vec2 q = vUV.xy; vec3 c = vec3(.012,.016,.022);
+        if(q.y < 1.5){ // 數位儀表：轉速燈條、時速、檔位
+          float gr = floor(uP.z*.5), rp = uP.z - 2.*gr, bar = step(.06, q.y)*step(q.y, .19)*step(abs(q.x - .5), .47)*step(abs(fract(q.x*20.) - .5), .36);
+          c += (q.x > .84 ? vec3(1.,.07,.05) : q.x > .68 ? vec3(1.,.7,.05) : vec3(.18,.85,.45))*bar*(q.x < rp ? 1.1 : .07);
+          c += vec3(.93,.97,1.)*num3(vec2((q.x - .34)/.46, 1. - (q.y - .26)/.46), uP.w)*1.2 + vec3(1.,.78,.16)*dcal(vec2((q.x - .1)/.15, 1. - (q.y - .29)/.4), vec4(gr*.1, 0., .1, .15625)).a*1.2;
+          c += vec3(.35,.4,.45)*bx(abs(sdBox(q - vec2(.175, .49), vec2(.075, .2)) - .02) - .004) + vec3(.2,.6,.9)*step(abs(q.x - .9), .035)*step(abs(q.y - .5), .215)*step(abs(fract(q.y*14.) - .5), .33)*(q.y < .6 ? .8 : .12);
+        }
+        else { q.y -= 2.; float road = abs(q.x - .5 - .16*sin(q.y*5.)); c += vec3(.02,.05,.09) + vec3(.3,.75,1.)*(1. - smoothstep(.03, .05, road)) + vec3(1.,.4,.1)*(1. - smoothstep(.05, .07, length(q - vec2(.5 + .16*sin(1.7), .34)))); } base = vec3(.01); ecol = c*(.55 + .35*uMisc.y); rough = .12; clear = .5; }
+      else if(m == 21){ metal = 1.; rough = .1; clear = 0.; if(uInside > .5){ // 後照鏡：依車尾方向映出天空、路面與標線
+        vec3 fw = uModel[2].xyz, lf = uModel[0].xyz, D = normalize(-fw + lf*(.5 - vUV.x)*.8 + vec3(0.,1.,0.)*(vUV.y - .56)*.3); vec3 c = envAt(D, 0.);
+        if(D.y < -.002){ float t = 1.35/-D.y, X = dot(D, lf)*t + (uInside - 1.)*100. - 20., w = t*t*.0009 + .02, L = uSunCol.rgb.g*max(uSun.y, 0.)*.32 + .5*uAmbSky.g, ln = max(clamp(.5 - (abs(abs(X) - .14) - .06)/w, 0., 1.), 0.); vec3 rd = mix(vec3(.075), vec3(.075,.1,.03), smoothstep(5.6, 6.2, abs(X))); rd = mix(rd, vec3(.62,.42,.04), ln*min(1., .3/w)); rd = mix(rd, vec3(.6), clamp(.5 - (abs(abs(X) - 5.) - .07)/w, 0., 1.)*min(1., .3/w)); c = mix(rd*L, c, smoothstep(60., 300., t)); }
+        base = vec3(0.); metal = 0.; ecol = c*.8; } }
+      else if(m == 17){ base *= .75 + .5*texture(uNoise, vO.xz*7. + vO.y*5.).r; rough = .95; clear = 0.; }
+      else if(m == 20){ base = scheme(vO, 1., false, 0., uBody); paint = 1.; }
+      else if(m == 19){ float k = pow(1. - clamp(dot(n, V), 0., 1.), 1.5); base = vec3(.01); metal = .55; base = mix(vec3(.5,.18,.03), vec3(.08,.2,.6), k)*.8; rough = .1; }
     }
-  } else if(uP.x < 2.5){
-    base = pow(vCol.rgb, vec3(2.2)); rough = vCol.a > .8 ? .75 : .3; clear = vCol.a > .8 ? 0. : 1.;
-    if(vCol.a < .15){ base = uBody; }
-    else if(vCol.a < .25){ base = uBody*.8; rough = .85; clear = 0.; }
-    else if(vCol.a < .35){ metal = .9; rough = .2; clear = 0.; }
-    base = mix(base, vec3(.3,.25,.19), uDmg.y*.3*smoothstep(.6, .15, vO.y));
-  } else if(uP.x > 3.5){
-    // 修復愛心：寶石紅、邊緣發光
-    float fr = pow(1. - abs(dot(n, V)), 2.);
-    base = vec3(.75,.02,.07); rough = .12; clear = 1.;
-    ecol = vec3(1.,.1,.2)*(.55 + 2.6*fr) + vec3(1.,.6,.7)*.25; emis = 1.;
-  } else {
-    // 車牌
-    vec2 cell = vec2(mod(uP.y, 2.), floor(uP.y/2.));
-    base = texture(uTex0, (cell + vUV.xy)/vec2(2., 4.)).rgb; rough = .35; clear = .4;
-    base = mix(base, vec3(.3,.25,.19), uDmg.y*.4);
+    if(!cabin) base = mix(base, vec3(.3,.25,.19), dmg*.3*smoothstep(.6, .15, vO.y)*(m == 10 || m == 11 ? 0. : 1.));
+    if(cabin) occ = .5; else if(uP.x > 1.5) occ = mix(.45, 1., smoothstep(.04, .5, vO.y + vON.y*.2)); else occ = .62;
+  } else { // 修復愛心：寶石紅、邊緣發光
+    float fr = pow(1. - min(abs(dot(n, V)), 1.), 2.); base = vec3(.75,.02,.07); rough = .12; ecol = vec3(1.,.1,.2)*(.55 + 2.6*fr) + vec3(1.,.6,.7)*.25;
   }
-  // 金屬漆片：車身漆面加入細微的亮片法線擾動與色偏（只作用於底漆層，清漆層保持平滑）
-  vec3 nc = n;
-  float paint = (uP.x < .5 ? 1. : 0.) * (1. - glass) * clear * (1. - emis);
+#endif
+  // ── 光照：底漆（漫反射＋金屬漆片）、清漆層、環境反射
+  vec3 nc = n; bool inC = PART == 1 && uP.x > 1.5 && uP.x < 2.5 && uP.y > .5;
   if(paint > .01){
-    float fd = clamp(1. - length(fwidth(vO))*140., 0., 1.);
-    vec3 fl = texture(uNoise, vO.xz*21. + vO.y*13.).rgb - .5;
-    n = normalize(n + fl*.09*fd*paint*(1. - uDmg.y));
-    float ndv0 = max(dot(nc, V), 0.);
-    base *= mix(1., .82 + .36*ndv0, paint*.7);   // 正面較亮、側緣較深，增加立體層次
+    float fd = clamp(1. - mpp*210., 0., 1.); vec3 fl = texture(uNoise, vO.xz*21. + vO.y*13.).rgb - .5; n = normalize(n + fl*.11*fd*paint*(1. - dmg)); base *= mix(1., .74 + .4*max(dot(nc, V), 0.), paint);
   }
-  float ndl = max(dot(n, uSun.xyz), 0.);
-  float sh = shadowAt(vW, nc);
-  vec3 H = normalize(uSun.xyz + V); float ndv = max(dot(nc,V), 0.);
-  vec3 dif = base * (uSunCol.rgb * ndl * sh + ambientL(n));
-  float F = .045 + .955*pow(1.-ndv, 5.);
-  vec3 R = reflect(-V, nc);
-  vec3 env = R.y > 0. ? skyAt(R) : mix(uAmbGnd.rgb*1.2, skyAt(vec3(R.x, 0.02, R.z))*.5, smoothstep(-.3, 0., R.y));
-  // 反射中的遠方樹林／山稜剪影，讓車身反射更真實
-  { float az = atan(R.x, R.z);
-    float hz = .035 + .09*texture(uNoise, vec2(az*.9 + vW.x*.004, .37 + vW.z*.004)).r + .05*texture(uNoise, vec2(az*3.1, .71)).g;
-    float band = smoothstep(hz + .012, hz - .004, R.y) * smoothstep(-.06, .0, R.y);
-    vec3 tree = mix(uAmbGnd.rgb*.55, skyAt(vec3(R.x, .03, R.z))*.35, .35) + uSunCol.rgb*.02;
-    env = mix(env, tree, band*.85); }
-  float cano = uAmbGnd.w;
-  env = mix(env, vec3(.03,.06,.025)*(uAmbSky.rgb+uSunCol.rgb*.1)*3., cano * smoothstep(-.1,.5,R.y) * (.6 + .4*texture(uNoise, R.xz*1.3 + vW.xz*.02).r));
-  env *= mix(.55, 1., sh);
-  vec3 spec = uSunCol.rgb * sh * ndl * ggx(max(dot(n,H),0.), max(rough, .1)) * mix(.04, 1., metal) * .25 * (clear > .5 ? 1.6 : 1.);
-  // 清漆層：銳利的第二道高光
-  spec += uSunCol.rgb * sh * max(dot(nc, uSun.xyz), 0.) * ggx(max(dot(nc,H),0.), .09) * F * clear * .04;
-  vec3 lit = dif * (1. - F*clear*.6) * (1. - metal*.6) + spec + env * F * max(clear, metal) * (glass > .5 ? 1.35 : 1.) + env * metal * base * .6;
-  lit += ecol * emis;
-  oCol = vec4(fogged(lit, vW), 1.);
+  float sh = inC ? .3 : shadowAt(vW, nc), ndv = clamp(dot(nc, V), 0., 1.), ndl = max(dot(n, uSun.xyz), 0.), ndc = max(dot(nc, uSun.xyz), 0.);
+  vec3 H = normalize(uSun.xyz + V), sun = uSunCol.rgb*sh, R = reflect(-V, nc);
+  vec3 dn = fwidth(nc); float vr = min(dot(dn, dn)*.35, .12), r1 = max(rough, .09), re = sqrt(sqrt(r1*r1*r1*r1 + vr)), rc = sqrt(sqrt(.00021 + vr));
+  float f5 = pow(1. - ndv, 5.), Fc = (.04 + .96*f5)*clear; vec3 f0 = mix(vec3(.04), base, metal), F1 = f0 + (max(vec3(1. - re), f0) - f0)*f5;
+  vec3 E = envAt(R, metal > .5 ? re : 0.)*mix(.62, 1., sh)*mix(.45, 1., occ); if(inC) E *= .25;
+  vec3 dif = base*(1. - metal*.92)*(sun*ndl + ambientL(n)*occ);
+  vec3 spec = sun*ndl*min(ggx(max(dot(n, H), 0.), re)*.25, metal > .5 ? 1.6 : 9.)*F1 + E*F1*metal;
+  if(paint > .01){ spec += (sun*ndl*ggx(max(dot(n, H), 0.), .5)*.32 + envAt(normalize(R + n), 1.)*.07*occ)*(base*1.25 + .004)*paint; }
+  vec3 lit = (dif + spec)*(1. - Fc) + E*Fc*(tr > .5 ? 1.2 : 1.) + sun*ndc*min(ggx(max(dot(nc, H), 0.), rc)*Fc*.25, 7.);
+  oCol = vec4(fogged(lit + ecol, vW), 1.);
+#endif
 }`;
 const CAR_SH_VS = GLSL_HEAD + CAR_DEFORM + `layout(location=0) in vec3 aPos; uniform mat4 uModel; void main(){ gl_Position = uViewProj * uModel * vec4(deformCar(aPos), 1.); }`;
 const CARM = {};
 const PLATES = ['RCA-0139', 'KTG-2026', 'DPB-0812', 'BGS-7701', 'TWN-5168', 'CHH-0907', 'NTO-3388', 'PTG-6060'];
+const CAR_NUMS = [39, 26, 17, 88, 7, 52, 63, 95];
 
 // ── 原創車款（外型、性能各不相同；非任何真實車廠車型）
-// cabF 擋風玻璃底、roofF 車頂前緣、roofR 車頂後緣、cabR 後窗底（車身局部 z，車長 ±2.28）
+// cabF 擋風玻璃底、roofF 車頂前緣、roofR 車頂後緣、cabR 後窗底（車身局部 z，公尺）
+// dsg＝外形：zw 軸距半長、zf／zr 前後懸、roof 側視車頂線 [z, y]；gr/lw/ik/hl/ex/tl＝開口與燈組 [沿輪廓距離, 高度] 四角點
+const Q4 = (r, ...q) => ({ q, r });
 const CAR_MODELS = [
   { name: '稜線 GT', en: 'RIDGE GT', type: '賽道版四門房車', layout: '前置後驅・2.0 渦輪',
-    desc: '本作的招牌賽車：雙層 GT 尾翼、前下巴導流片、蜂巢水箱罩。各項表現平均，適合第一次上路。',
-    cabF: 0.85, roofF: 0.12, roofR: -0.8, cabR: -1.62, h: 0.415, rearH: 0.952, rearExp: 1, bpil: -0.3, cpil: 99, scale: [1, 1, 1],
-    wing: 'gt', exhaust: [0.32, 0.48], canard: 1, opt: [0, 0, 0, 0], stats: [4, 4, 4, 3], phys: { pow: 1, grip: 1, drag: 1, stab: 1, trac: 0.8 } },
+    desc: '本作的招牌賽車：鵝頸式 GT 尾翼、碳纖維前下巴與導流翼片、蜂巢水箱罩。各項表現平均，適合第一次上路。',
+    cabF: 0.86, roofF: 0.1, roofR: -0.78, cabR: -1.6, bpil: -0.3, cpil: 99, wing: 'gt', opt: [0, 0, 0, 0], stats: [4, 4, 4, 3], phys: { pow: 1, grip: 1, drag: 1, stab: 1, trac: 0.8 },
+    dsg: { wid: 1.012, flare: 0.045, sill: 0.14, nose: 0.05, dome: 0.018, vent: 1, whl: 0, rail: 0.6,
+      roof: [[0.93, 0.918], [0.83, 0.972], [0.48, 1.152], [0.12, 1.312], [-0.1, 1.362], [-0.42, 1.38], [-0.78, 1.352], [-1.08, 1.266], [-1.38, 1.118], [-1.58, 1.018], [-1.68, 0.972]],
+      gr: Q4(0.022, [-0.33, 0.462], [0.33, 0.462], [0.41, 0.572], [-0.41, 0.572]), grT: 'hex', lw: Q4(0.02, [-0.44, 0.2], [0.44, 0.2], [0.38, 0.352], [-0.38, 0.352]), ik: Q4(0.016, [0.62, 0.218], [0.95, 0.238], [0.92, 0.45], [0.68, 0.41]),
+      hl: Q4(0.008, [0.5, 0.612], [0.98, 0.622], [1.09, 0.706], [0.55, 0.668]), proj: [[0.665, 0.643, 0.023], [0.815, 0.654, 0.024]], drl: [{ p: [[0.535, 0.622], [0.75, 0.62], [0.97, 0.626], [1.055, 0.69]], w: 0.01 }], ind: [[0.6, 0.676], [0.8, 0.684], [1.0, 0.7]],
+      tl: Q4(0.01, [0.4, 0.795], [0.97, 0.805], [1.03, 0.888], [0.42, 0.872]), ts: [[0.44, 0.858, 0.99, 0.873], [0.43, 0.812, 0.93, 0.82], [0.99, 0.873, 0.93, 0.82]],
+      ex: Q4(0.02, [0.34, 0.262], [0.56, 0.262], [0.56, 0.33], [0.36, 0.33]), pipes: [[0.4, 0.034], [0.5, 0.034]], bdF: 0.69 } },
   { name: '颯 S4', en: 'SA S4', type: '四門跑車', layout: '前置四驅・3.0 雙渦輪',
     desc: '低矮的溜背車頂一路延伸到車尾，搭配鴨尾擾流與四出排氣。直線最快，但高速入彎需要提早煞車。',
-    cabF: 0.8, roofF: 0.08, roofR: -0.5, cabR: -1.95, h: 0.37, rearH: 0.97, rearExp: 0.75, bpil: -0.25, cpil: 99, scale: [1.02, 0.95, 1.04],
-    wing: 'duck', exhaust: [-0.5, -0.36, 0.36, 0.5], canard: 0, opt: [0, 0, 0, 0], stats: [5, 4, 5, 3], phys: { pow: 1.2, grip: 0.98, drag: 0.84, stab: 0.95, trac: 0.97 } },
+    cabF: 0.84, roofF: 0.06, roofR: -0.56, cabR: -1.86, bpil: -0.26, cpil: 99, wing: 'duck', opt: [0, 0, 0, 3], stats: [5, 4, 5, 3], phys: { pow: 1.2, grip: 0.98, drag: 0.84, stab: 0.95, trac: 0.97 },
+    dsg: { wid: 1.035, zw: 1.42, zf: 2.33, zr: 2.33, flare: 0.05, sill: 0.13, nose: 0.09, lip: 0.055, whl: 1, rail: 0.585, top: [[-2.2, 0.93], [-1.8, 0.968], [-1.36, 0.972], [-0.8, 0.945], [0, 0.926], [0.6, 0.914], [0.9, 0.896], [1.2, 0.858], [1.5, 0.81], [1.8, 0.754], [2, 0.716], [2.15, 0.69]], deck: [[-2.17, 0.955], [-2, 0.978], [-1.8, 0.985], [-1.5, 0.985], [0.6, 0.93], [0.9, 0.918], [1.1, 0.898], [1.4, 0.862], [1.7, 0.816], [1.95, 0.764], [2.1, 0.716]],
+      roof: [[0.92, 0.894], [0.8, 0.95], [0.46, 1.1], [0.1, 1.236], [-0.12, 1.282], [-0.42, 1.3], [-0.78, 1.274], [-1.18, 1.19], [-1.56, 1.084], [-1.84, 0.996], [-1.94, 0.955]],
+      gr: Q4(0.018, [-0.5, 0.3], [0.5, 0.3], [0.43, 0.43], [-0.43, 0.43]), grT: 'hex', lw: Q4(0.01, [-0.5, 0.186], [0.5, 0.186], [0.48, 0.236], [-0.48, 0.236]), ik: Q4(0.016, [0.72, 0.232], [0.97, 0.25], [0.95, 0.5], [0.78, 0.47]),
+      hl: Q4(0.006, [0.46, 0.612], [1.0, 0.632], [1.1, 0.68], [0.5, 0.646]), proj: [[0.64, 0.629, 0.013], [0.745, 0.633, 0.013], [0.85, 0.64, 0.013], [0.955, 0.648, 0.013]], drl: [{ p: [[0.49, 0.642], [0.7, 0.652], [0.95, 0.668], [1.08, 0.678]], w: 0.008 }, { p: [[0.9, 0.62], [0.95, 0.56], [0.965, 0.52]], w: 0.008, o: 0.024 }], ind: null,
+      tl: Q4(0.007, [0.0, 0.832], [0.96, 0.822], [1.03, 0.872], [0.0, 0.862]), ts: [[0, 0.847, 0.7, 0.847], [0.7, 0.847, 1.0, 0.862], [0.7, 0.847, 0.95, 0.832]],
+      ex: Q4(0.022, [0.42, 0.268], [0.66, 0.268], [0.66, 0.338], [0.42, 0.338]), pipes: [[0.485, 0.036], [0.595, 0.036]], bdF: 0.6, bdR: 0.75, nmY: 0.765, pr: 0.52, pf: 0.36 } },
   { name: '行雲 L8', en: 'XINGYUN L8', type: '豪華旗艦房車', layout: '前置後驅・4.0 V8',
     desc: '長軸距、高車頂、鍍鉻直瀑式水箱罩。車身最重最穩，過彎不容易甩尾，適合長途山路。',
-    cabF: 0.9, roofF: 0.2, roofR: -0.95, cabR: -1.7, h: 0.44, rearH: 0.96, rearExp: 1, bpil: -0.35, cpil: 99, scale: [1.04, 1.04, 1.08],
-    wing: 'lip', exhaust: [-0.45, 0.45], canard: 0, opt: [0, 1, 0, 0], stats: [4, 3, 4, 5], phys: { pow: 1.1, grip: 0.95, drag: 1.0, stab: 1.4, trac: 0.76 } },
+    cabF: 0.93, roofF: 0.18, roofR: -0.98, cabR: -1.76, bpil: -0.34, cpil: 99, wing: 'lip', opt: [0, 1, 0, 3], stats: [4, 3, 4, 5], phys: { pow: 1.1, grip: 0.95, drag: 1.0, stab: 1.4, trac: 0.76 },
+    dsg: { wid: 1.03, zw: 1.5, zf: 2.4, zr: 2.46, flare: 0.022, sill: 0.16, nose: -0.03, tail: -0.02, lip: 0.02, whl: 2, rail: 0.615, dome: 0.022, top: [[-2.2, 0.985], [-1.8, 1.012], [-1.36, 1.012], [-0.8, 0.994], [0, 0.98], [0.6, 0.972], [0.9, 0.958], [1.2, 0.928], [1.5, 0.89], [1.8, 0.842], [2, 0.802], [2.15, 0.77]], deck: [[-2.17, 1.0], [-2, 1.022], [-1.8, 1.028], [-1.5, 1.026], [0.6, 0.985], [0.9, 0.982], [1.1, 0.966], [1.4, 0.936], [1.7, 0.896], [1.95, 0.846], [2.1, 0.798]], crease: [[-2.2, 0.84], [-1.5, 0.812], [0, 0.785], [1, 0.768], [1.7, 0.73], [2.1, 0.69]],
+      front: [[-0.42, 0.175], [-0.06, 0.155], [-0.012, 0.165], [0, 0.2], [-0.006, 0.28], [-0.008, 0.37], [-0.002, 0.47], [-0.004, 0.57], [-0.014, 0.65], [-0.036, 0.715], [-0.085, 0.768], [-0.17, 0.798]],
+      roof: [[1.0, 0.955], [0.9, 1.01], [0.56, 1.196], [0.2, 1.362], [-0.04, 1.426], [-0.42, 1.452], [-0.92, 1.434], [-1.24, 1.352], [-1.54, 1.176], [-1.74, 1.05], [-1.84, 1.0]],
+      gr: Q4(0.03, [-0.27, 0.36], [0.27, 0.36], [0.315, 0.665], [-0.315, 0.665]), grT: 'bars', grF: 'chrome', lw: Q4(0.012, [-0.6, 0.205], [0.6, 0.205], [0.56, 0.275], [-0.56, 0.275]), ik: null,
+      hl: Q4(0.014, [0.46, 0.582], [1.02, 0.6], [1.12, 0.7], [0.45, 0.682]), proj: [[0.6, 0.636, 0.03], [0.77, 0.642, 0.03]], drl: [{ p: [[0.47, 0.592], [0.47, 0.676], [0.75, 0.692], [1.06, 0.698]], w: 0.012 }], ind: [[0.6, 0.592], [0.95, 0.603]],
+      tl: Q4(0.012, [0.52, 0.73], [0.98, 0.735], [1.04, 0.905], [0.5, 0.9]), ts: [[0.555, 0.75, 0.555, 0.882], [0.64, 0.75, 0.64, 0.884], [0.725, 0.752, 0.725, 0.886], [0.81, 0.754, 0.81, 0.888], [0.895, 0.756, 0.9, 0.89]],
+      ex: Q4(0.018, [0.46, 0.262], [0.68, 0.262], [0.68, 0.33], [0.46, 0.33]), pipes: [[0.57, 0.04]], exF: 'chrome', bdF: 0.735, bdR: 0.875, nmY: 0.868, nmX: -0.3, pr: 0.7, pf: 0.42 } },
   { name: '疾風 R', en: 'JIFENG R', type: '性能掀背鋼砲', layout: '前置前驅・2.0 渦輪',
     desc: '車身短、掀背車尾陡直，車頂尾翼壓住後輪。極速較低，但轉向最靈活，最適合連續彎道。',
-    cabF: 0.85, roofF: 0.15, roofR: -1.35, cabR: -1.8, h: 0.43, rearH: 0.97, rearExp: 0.45, bpil: -0.35, cpil: 99, scale: [0.98, 1.02, 0.88],
-    wing: 'roof', exhaust: [-0.1, 0.1], canard: 0, opt: [0, 0, 0, 0], stats: [3, 5, 3, 3], phys: { pow: 0.9, grip: 1.08, drag: 1.28, stab: 0.9, trac: 0.86 } },
+    cabF: 0.92, roofF: 0.2, roofR: -1.32, cabR: -1.76, bpil: -0.3, cpil: 99, wing: 'roof', opt: [0, 0, 0, 1], stats: [3, 5, 3, 3], phys: { pow: 0.9, grip: 1.08, drag: 1.28, stab: 0.9, trac: 0.86 },
+    dsg: { wid: 1.0, zw: 1.3, zf: 2.12, zr: 1.96, flare: 0.05, sill: 0.145, nose: 0.02, tail: 0.02, whl: 3, rail: 0.61, wingC: 1, dome: 0.016, top: [[-2.2, 0.95], [-1.8, 0.985], [-1.36, 0.985], [-0.8, 0.975], [0, 0.962], [0.6, 0.952], [0.9, 0.938], [1.2, 0.908], [1.5, 0.868], [1.8, 0.814], [2, 0.77], [2.15, 0.735]], deck: [[-2.17, 0.972], [-2, 0.99], [-1.8, 0.995], [-1.5, 0.996], [0.6, 0.965], [0.9, 0.96], [1.1, 0.944], [1.4, 0.912], [1.7, 0.868], [1.95, 0.812], [2.1, 0.762]],
+      roof: [[0.99, 0.93], [0.88, 0.99], [0.55, 1.19], [0.2, 1.36], [-0.04, 1.418], [-0.4, 1.436], [-0.92, 1.42], [-1.32, 1.378], [-1.47, 1.31], [-1.62, 1.165], [-1.75, 1.03], [-1.83, 0.97]],
+      gr: Q4(0.012, [-0.4, 0.572], [0.4, 0.572], [0.42, 0.63], [-0.42, 0.63]), grT: 'slats', lw: Q4(0.024, [-0.4, 0.21], [0.4, 0.21], [0.5, 0.42], [-0.5, 0.42]), ik: Q4(0.018, [0.66, 0.225], [0.96, 0.245], [0.93, 0.47], [0.72, 0.42]),
+      hl: Q4(0.012, [0.5, 0.585], [0.96, 0.598], [1.07, 0.708], [0.52, 0.668]), proj: [[0.655, 0.63, 0.029], [0.83, 0.645, 0.029]], drl: [{ p: [[0.53, 0.66], [0.75, 0.674], [1.04, 0.7]], w: 0.011 }, { p: [[0.53, 0.66], [0.52, 0.6]], w: 0.011 }], ind: [[0.6, 0.594], [0.92, 0.606]],
+      tl: Q4(0.012, [0.46, 0.76], [0.98, 0.77], [1.03, 0.89], [0.5, 0.88]), ts: [[0.5, 0.782, 0.96, 0.79], [0.96, 0.79, 0.995, 0.872], [0.995, 0.872, 0.62, 0.864], [0.62, 0.864, 0.62, 0.826]],
+      ex: Q4(0.02, [-0.15, 0.282], [0.15, 0.282], [0.15, 0.352], [-0.15, 0.352]), exC: 1, pipes: [[0.065, 0.038], [-0.065, 0.038]], bdF: 0.7, bdR: 0.8, nmY: 0.79, pr: 0.68 } },
   { name: '旅人 T', en: 'LUREN T', type: '性能旅行車', layout: '前置四驅・2.5 渦輪',
     desc: '長車頂一路延伸到車尾，多了一扇 D 柱側窗。四驅加上較長軸距，各種路面都很穩定。',
-    cabF: 0.85, roofF: 0.12, roofR: -1.72, cabR: -2.12, h: 0.415, rearH: 0.97, rearExp: 0.5, bpil: -0.3, cpil: -1.25, scale: [1, 1.02, 1.03],
-    wing: 'roof', exhaust: [-0.5, -0.36, 0.36, 0.5], canard: 0, opt: [0, 0, 0, 0], stats: [4, 4, 4, 4], phys: { pow: 1.04, grip: 1, drag: 1.08, stab: 1.15, trac: 0.95 } },
+    cabF: 0.88, roofF: 0.14, roofR: -1.74, cabR: -2.1, bpil: -0.3, cpil: -1.22, wing: 'roof', opt: [0, 0, 0, 2], stats: [4, 4, 4, 4], phys: { pow: 1.04, grip: 1, drag: 1.08, stab: 1.15, trac: 0.95 },
+    dsg: { wid: 1.01, zw: 1.41, zf: 2.3, zr: 2.34, flare: 0.036, sill: 0.165, nose: 0.02, tail: 0.0, clad: 1, whl: 4, rail: 0.612, top: [[-2.2, 0.96], [-1.8, 0.992], [-1.36, 0.99], [-0.8, 0.976], [0, 0.962], [0.6, 0.952], [0.9, 0.936], [1.2, 0.902], [1.5, 0.86], [1.8, 0.806], [2, 0.766], [2.15, 0.735]], deck: [[-2.17, 0.978], [-2, 0.996], [-1.8, 1.002], [-1.5, 1.0], [0.6, 0.966], [0.9, 0.958], [1.1, 0.94], [1.4, 0.906], [1.7, 0.862], [1.95, 0.808], [2.1, 0.76]],
+      roof: [[0.95, 0.936], [0.85, 0.99], [0.5, 1.182], [0.14, 1.352], [-0.1, 1.41], [-0.46, 1.432], [-1.05, 1.43], [-1.55, 1.408], [-1.74, 1.386], [-1.87, 1.312], [-1.99, 1.155], [-2.09, 1.03], [-2.18, 0.97]],
+      gr: Q4(0.016, [-0.4, 0.462], [0.4, 0.462], [0.44, 0.61], [-0.44, 0.61]), grT: 'slats', lw: Q4(0.014, [-0.54, 0.215], [0.54, 0.215], [0.5, 0.325], [-0.5, 0.325]), ik: Q4(0.014, [0.72, 0.26], [0.96, 0.275], [0.94, 0.42], [0.76, 0.4]),
+      hl: Q4(0.01, [0.52, 0.6], [1.0, 0.615], [1.1, 0.7], [0.54, 0.672]), proj: [[0.68, 0.638, 0.027], [0.85, 0.65, 0.027]], drl: [{ p: [[0.545, 0.612], [0.6, 0.662], [0.655, 0.612]], w: 0.01 }, { p: [[0.76, 0.682], [1.07, 0.698]], w: 0.01 }], ind: [[0.76, 0.612], [0.97, 0.624]],
+      tl: Q4(0.01, [0.56, 0.7], [0.98, 0.708], [1.03, 0.93], [0.6, 0.925]), ts: [[0.6, 0.722, 0.95, 0.73], [0.6, 0.722, 0.635, 0.905], [0.635, 0.905, 0.995, 0.912], [0.95, 0.73, 0.995, 0.912]],
+      ex: Q4(0.02, [0.44, 0.268], [0.66, 0.268], [0.66, 0.336], [0.44, 0.336]), pipes: [[0.5, 0.034], [0.6, 0.034]], bdF: 0.7, bdR: 0.84, nmY: 0.8, nmX: -0.3, pr: 0.69 } },
   { name: '電馳 E', en: 'DIANCHI E', type: '純電房車', layout: '雙馬達四驅・純電',
     desc: '封閉式車頭、全景玻璃車頂、沒有排氣管。電動馬達起步扭力最強，出彎加速特別快，引擎聲也最安靜。',
-    cabF: 0.95, roofF: 0.05, roofR: -0.65, cabR: -1.95, h: 0.4, rearH: 0.97, rearExp: 0.8, bpil: -0.3, cpil: 99, scale: [1.01, 0.98, 1.03],
-    wing: 'lip', exhaust: [], canard: 0, opt: [1, 0, 1, 0], stats: [5, 4, 4, 4], phys: { pow: 1.08, grip: 1.01, drag: 0.93, stab: 1.2, ev: 1, trac: 1.02 } }
+    cabF: 1.0, roofF: 0.05, roofR: -0.72, cabR: -1.96, bpil: -0.32, cpil: 99, wing: 'lip', opt: [1, 0, 1, 1], stats: [5, 4, 4, 4], phys: { pow: 1.08, grip: 1.01, drag: 0.93, stab: 1.2, ev: 1, trac: 1.02 },
+    dsg: { wid: 1.02, zw: 1.47, zf: 2.3, zr: 2.34, flare: 0.034, sill: 0.15, nose: 0.1, lip: 0.035, whl: 5, rail: 0.595, dome: 0.008,
+      front: [[-0.42, 0.165], [-0.075, 0.135], [-0.014, 0.146], [0, 0.185], [-0.006, 0.27], [-0.004, 0.36], [0, 0.45], [-0.004, 0.53], [-0.018, 0.6], [-0.048, 0.66], [-0.1, 0.71], [-0.18, 0.744]],
+      roof: [[1.08, 0.914], [0.95, 0.974], [0.52, 1.166], [0.06, 1.328], [-0.18, 1.378], [-0.5, 1.39], [-0.88, 1.354], [-1.26, 1.26], [-1.62, 1.136], [-1.92, 1.02], [-2.04, 0.968]],
+      gr: null, lw: Q4(0.014, [-0.62, 0.195], [0.62, 0.195], [0.56, 0.29], [-0.56, 0.29]), ik: Q4(0.012, [0.84, 0.25], [0.98, 0.262], [0.97, 0.46], [0.87, 0.44]),
+      hl: Q4(0.006, [0.5, 0.622], [1.02, 0.642], [1.1, 0.682], [0.52, 0.656]), proj: [[0.66, 0.64, 0.013], [0.76, 0.645, 0.013], [0.86, 0.651, 0.013]], drl: [{ p: [[0.52, 0.651], [0.8, 0.665], [1.07, 0.68]], w: 0.008 }], ind: null, bar: [0.475, 0.64],
+      tl: Q4(0.006, [0.0, 0.818], [0.98, 0.812], [1.05, 0.862], [0.0, 0.856]), ts: [[0, 0.837, 0.72, 0.837], [0.72, 0.837, 1.02, 0.85]],
+      ex: null, pipes: [], bdF: 0.56, bdR: 0.75, nmY: 0.765, pr: 0.52, pf: 0.4 } }
 ];
 const STAT_NAMES = ['動力', '操控', '極速', '穩定'];
-function carProfile(z, sp = CAR_MODELS[0]) {
-  const zf = CARGEO.zf, az = Math.abs(z);
-  let W = 0.925 * Math.pow(Math.max(0, 1 - Math.pow(Math.max(0, (az - 1.25) / (zf - 1.25)), 3.4)), 1 / 3.4);
-  if (z > 0) W *= 1 - 0.035 * smooth(0.8, zf, z);
-  const fl = 0.17 + 0.17 * smooth(zf - 0.42, zf, z) + 0.2 * smooth(zf - 0.5, zf, -z);
-  let belt;
-  if (z > 0.85) belt = lerp(0.935, 0.72, Math.pow(sat((z - 0.85) / (zf - 0.85)), 1.7)) - 0.12 * smooth(zf - 0.2, zf, z);
-  else if (z > -1.6) belt = lerp(0.935, 0.97, sat((0.85 - z) / 2.45));
-  else belt = lerp(0.97, 0.93, sat((-1.6 - z) / (zf - 1.6))) - 0.1 * smooth(zf - 0.14, zf, -z);
-  let g = 0;
-  if (z < sp.cabF && z > sp.roofF) g = sp.h * smooth(sp.cabF, sp.roofF, z) ** 0.9;
-  else if (z <= sp.roofF && z > sp.roofR) g = lerp(sp.h, sp.h * sp.rearH, sat((sp.roofF - z) / (sp.roofF - sp.roofR)));
-  else if (z <= sp.roofR && z > sp.cabR) g = sp.h * sp.rearH * smooth(sp.cabR, sp.roofR, z) ** sp.rearExp;
-  return { W, fl, belt, g };
-}
+const SPONSORS = ['RIDGE TIRE', '海風機油 SEABREEZE', '八卦山茶 BAGUA TEA', '島嶼電台 ISLAND FM', '曙光煞車 DAWN BRAKES', '落山風 DOWNSLOPE', '鳳梨田 PINEAPPLE LAB', '139 RIDGE LINE', '大鵬灣 DAPENG BAY', '恆春半島 HENGCHUN', '好天氣 GOOD WEATHER', '稜線機械 RIDGE WORKS', '檳榔林 PALM GROVE', '台灣房車賽 TTR'];
 function buildPlateTex() {
   const c = mkCanvas(512, 256), x = c.getContext('2d');
   PLATES.forEach((s, i) => {
@@ -305,135 +392,41 @@ function buildPlateTex() {
   });
   TEX.plate = texFromCanvas(c, { wrap: gl.CLAMP_TO_EDGE });
 }
+// 塗裝貼紙圖集：車號、賽事字樣、車款名稱、贊助字樣（皆為虛構）、徽飾
+function buildLiveryTex() {
+  const c = mkCanvas(1024, 1024), x = c.getContext('2d'), CJK = '"Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif';
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = 'italic 900 168px "Saira Condensed","Arial Narrow",Arial,sans-serif'; for (let i = 0; i < 10; i++) x.fillText(String(i), 102.4 * i + 49, 90, 88);
+  x.font = '900 76px ' + CJK; x.fillText('台灣房車賽', 256, 210, 490); x.font = 'italic 900 62px "Saira Condensed","Arial Narrow",Arial,sans-serif'; x.fillText('TAIWAN TOURING', 768, 210, 490);
+  CAR_MODELS.forEach((m, i) => { x.font = 'italic 800 50px "Saira Condensed","Arial Narrow",Arial,sans-serif'; const s = m.en, X = (i % 2) * 512 + 256, Y = 256 + (i / 2 | 0) * 64 + 34; const w = [...s].map(ch => x.measureText(ch).width + 9), tot = w.reduce((a, b) => a + b, 0); let px = X - tot / 2; x.textAlign = 'left'; [...s].forEach((ch, k) => { x.fillText(ch, px, Y); px += w[k]; }); x.textAlign = 'center'; });
+  SPONSORS.forEach((s, i) => { x.font = '900 46px "Saira Condensed","Arial Narrow",' + CJK; x.fillText(s, (i % 2) * 512 + 256, 448 + (i / 2 | 0) * 64 + 34, 480); });
+  // 徽飾：山稜與日出
+  x.save(); x.translate(48, 976); x.beginPath(); x.arc(0, 0, 48, 0, TAU); x.clip(); x.fillStyle = '#0c1a16'; x.fillRect(-48, -48, 96, 96); x.fillStyle = '#e8b23a'; x.beginPath(); x.arc(8, -8, 14, 0, TAU); x.fill(); x.fillStyle = '#e9eee9'; x.beginPath(); x.moveTo(-48, 20); x.lineTo(-20, -12); x.lineTo(-4, 8); x.lineTo(14, -4); x.lineTo(48, 24); x.lineTo(48, 30); x.lineTo(14, 6); x.lineTo(-3, 18); x.lineTo(-20, 0); x.lineTo(-48, 30); x.closePath(); x.fill(); x.fillStyle = '#c8232c'; x.fillRect(-48, 34, 96, 5); x.restore();
+  TEX.livery = texFromCanvas(c, { wrap: gl.CLAMP_TO_EDGE });
+}
 function buildCarMeshes() {
-  mkProg('car', CAR_VS(''), CAR_FS);
-  mkProg('sh_car', CAR_SH_VS, DEPTH_FS);
-  buildPlateTex();
-  CARM.models = CAR_MODELS.map(sp => ({ body: buildCarBody(sp), kit: buildCarKit(sp), sp }));
-  CARM.body = CARM.models[0].body; CARM.kit = CARM.models[0].kit;
-  // 車輪（軸向 X，外側 +X）
-  { const mb = new MB(1024), prof = [[0.2, -0.115], [0.3, -0.125], [0.322, -0.105], [0.33, -0.07], [0.33, 0.07], [0.322, 0.105], [0.3, 0.125], [0.235, 0.115]], seg = 48;
-    mb.col(1, 1, 1, 1);
-    for (let k = 0; k < prof.length; k++) { const a = prof[Math.max(0, k - 1)], b = prof[Math.min(prof.length - 1, k + 1)]; let dr = b[0] - a[0], dx = b[1] - a[1]; const l = Math.hypot(dr, dx) || 1; const nr = dx / l, nx = -dr / l;
-      for (let s = 0; s <= seg; s++) { const an = s / seg * TAU; mb.v(prof[k][1], Math.sin(an) * prof[k][0], Math.cos(an) * prof[k][0], nx, Math.sin(an) * nr, Math.cos(an) * nr); } }
-    for (let k = 0; k < prof.length - 1; k++) for (let s = 0; s < seg; s++) { const a = k * (seg + 1) + s; mb.quad(a, a + 1, a + seg + 2, a + seg + 1); }
-    // 輪圈面略為內凹（立體感）
-    mb.col(1, 1, 1, 0.5); const c = mb.v(0.07, 0, 0, 1, 0, 0), b0 = mb.nv; for (let s = 0; s <= seg; s++) { const an = s / seg * TAU; mb.v(0.108, Math.sin(an) * 0.238, Math.cos(an) * 0.238, 1, 0, 0); } for (let s = 0; s < seg; s++) mb.tri(c, b0 + s + 1, b0 + s);
-    // 立體雙輻條（對齊著色器中的輻條位置），讓輪圈有真正的凹凸
-    const qo = (a, b, c2, d, o) => { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
-      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (nx * o[0] + ny * o[1] + nz * o[2] < 0) mb.q4(d, c2, b, a); else mb.q4(a, b, c2, d); };
-    const fx = r => 0.07 + 0.038 * r / 0.238;
-    for (let k = 0; k < 5; k++) for (const sg of [-1, 1]) {
-      const an = (k + sg * 0.065) * TAU / 5, dy = Math.sin(an), dz = Math.cos(an), ty = Math.cos(an), tz = -Math.sin(an);
-      const N = 5, r0 = 0.07, r1 = 0.212;
-      for (let i = 0; i < N; i++) {
-        const ra = r0 + (r1 - r0) * i / N, rb = r0 + (r1 - r0) * (i + 1) / N, wa = 0.0095 - 0.003 * i / N, wb = 0.0095 - 0.003 * (i + 1) / N, h = 0.013;
-        const P = (r, w, s, up) => [fx(r) + (up ? h : -0.002), dy * r + ty * w * s, dz * r + tz * w * s];
-        qo(P(ra, wa, -1, 1), P(rb, wb, -1, 1), P(rb, wb, 1, 1), P(ra, wa, 1, 1), [1, 0, 0]);
-        for (const s of [-1, 1]) qo(P(ra, wa, s, 0), P(rb, wb, s, 0), P(rb, wb, s, 1), P(ra, wa, s, 1), [0, ty * s, tz * s]);
-      }
-    }
-    CARM.wheel = mb.build(); }
-  // 車牌（前、後）
-  { const mb = new MB(16); mb.col(1, 1, 1, 1);
-    const pw = 0.19, ph = 0.06;
-    mb.v(-pw, 0.32 - ph, 2.275, 0, 0, 1, 1, 1); mb.v(pw, 0.32 - ph, 2.275, 0, 0, 1, 0, 1); mb.v(pw, 0.32 + ph, 2.275, 0, 0, 1, 0, 0); mb.v(-pw, 0.32 + ph, 2.275, 0, 0, 1, 1, 0);
-    mb.quad(0, 1, 2, 3);
-    mb.v(pw, 0.45 - ph, -2.262, 0, 0, -1, 1, 1); mb.v(-pw, 0.45 - ph, -2.262, 0, 0, -1, 0, 1); mb.v(-pw, 0.45 + ph, -2.262, 0, 0, -1, 0, 0); mb.v(pw, 0.45 + ph, -2.262, 0, 0, -1, 1, 0);
-    mb.quad(4, 5, 6, 7);
-    CARM.plate = mb.build(); }
-  { const mb = new MB(1024); // 座艙內裝（車內視角）
-    mb.col(0.03, 0.03, 0.032, 1); mb.box(0, 0.8, 0.74, 0.8, 0.07, 0.26); mb.box(0, 0.5, 0.2, 0.85, 0.3, 0.75, 0, 4);
-    mb.col(0.05, 0.05, 0.05, 1); mb.box(0.36, 0.9, 0.5, 0.15, 0.045, 0.03);
-    mb.col(0.1, 0.5, 0.2, 0.1); mb.box(0.36, 0.905, 0.468, 0.12, 0.03, 0.002);
-    mb.col(0.04, 0.04, 0.04, 1); for (const sx of [-1, 1]) { mb.box(sx * 0.36, 0.55, -0.35, 0.24, 0.5, 0.08); mb.box(sx * 0.36, 1.05, -0.37, 0.14, 0.12, 0.06); }
-    mb.col(0.07, 0.07, 0.07, 0.6); for (const sx of [-1, 1]) { mb.box(sx * 0.68, 0.9, -0.55, 0.02, 0.45, 0.02); } mb.box(0, 1.3, -0.55, 0.68, 0.02, 0.02);
-    CARM.cabin = mb.build(); }
-  { const mb = new MB(256); mb.col(0.025, 0.025, 0.025, 1); const seg = 20; // 方向盤（XY 平面）
-    for (let s = 0; s < seg; s++) { const a0 = s / seg * TAU, a1 = (s + 1) / seg * TAU; for (const [r0, r1, z0, z1] of [[0.15, 0.185, 0, 0], [0.185, 0.185, 0, -0.03], [0.15, 0.15, -0.03, 0]]) mb.q4([Math.cos(a0) * r0, Math.sin(a0) * r0, z0], [Math.cos(a1) * r0, Math.sin(a1) * r0, z0], [Math.cos(a1) * r1, Math.sin(a1) * r1, z1], [Math.cos(a0) * r1, Math.sin(a0) * r1, z1]); }
-    mb.box(0, 0, -0.01, 0.16, 0.022, 0.012); mb.box(0, -0.08, -0.01, 0.022, 0.08, 0.012); mb.box(0, 0, -0.012, 0.05, 0.045, 0.014);
+  buildPlateTex(); buildLiveryTex();
+  const far = Q4(0, [90, 90], [90.1, 90], [90.1, 90.1], [90, 90.1]);
+  CARM.models = CAR_MODELS.map(sp => {
+    const S = carSurface(sp), C = carCabin(S), D = sp.dsg, K = buildCarKit(S, C), q = new Float32Array(56), qr = new Float32Array(7), ts = new Float32Array(24);
+    [D.gr, D.lw, D.ik, D.hl, D.ex, D.tl, D.tl2].forEach((Q, i) => { Q = Q || far; qr[i] = Q.r; Q.q.forEach((p, k) => { q[i * 8 + k * 2] = p[0]; q[i * 8 + k * 2 + 1] = p[1]; }); }); D.ts.forEach((t, i) => ts.set(t, i * 4));
+    return { sp, A: S.A, zw: S.zw, sill: D.sill || 0.15, q, qr, ts, nts: D.ts.length + (D.clad ? 10 : 0), hatch: sp.wing === 'roof' ? 1 : 0, cab: (C.top - 0.075 - 0.26) / 1.05, body: buildCarBody(S, C, 0), low: buildCarBody(S, C, 1), kit: K.kit, glass: K.glass, wing: K.wing, wheel: buildCarWheel(D.whl, 0) };
+  });
+  CARM.wheelLow = buildCarWheel(0, 1); CARM.cabinD = buildCarCabin(true); CARM.cabin = buildCarCabin(false);
+  { const mb = new MB(16); mb.lay(-1).col(0, 0, 0, 1); mb.q4([-1.25, 0.03, 2.55], [1.25, 0.03, 2.55], [1.25, 0.03, -2.55], [-1.25, 0.03, -2.55]); CARM.blob = mb.build(); }
+  { const mb = new MB(2048), seg = 36; // 方向盤（XY 平面）：平底、碳纖維輻條、換檔燈
+    const R = a => { const y = Math.sin(a) * 0.17; return [Math.cos(a) * 0.17, Math.max(y, -0.142)]; };
+    for (let s = 0; s < seg; s++) { const a = s / seg * TAU, b = (s + 1) / seg * TAU, P = R(a), Q = R(b), ring = (p, t) => { const l = Math.hypot(p[0], p[1]), nx = p[0] / l, ny = p[1] / l, r = 0.016; return { p: [p[0] + nx * Math.cos(t) * r, p[1] + ny * Math.cos(t) * r, Math.sin(t) * r * 1.15], n: [nx * Math.cos(t), ny * Math.cos(t), Math.sin(t)] }; };
+      for (let k = 0; k < 8; k++) { const t = k / 8 * TAU, u = (k + 1) / 8 * TAU, A = ring(P, t), B = ring(Q, t), C2 = ring(Q, u), D2 = ring(P, u); mb.lay(CM.CLOTH).col(0.03, 0.03, 0.032, 1); if (s === (seg >> 2) || s === (seg >> 2) - 1) mb.lay(CM.ACCENT).col(1, 1, 1, 1); facet(mb, [A.p, B.p, C2.p, D2.p], [A.n, B.n, C2.n, D2.n]); } }
+    mb.lay(CM.CARBON).col(0.04, 0.04, 0.045, 1); mb.box(0, 0.005, 0.006, 0.155, 0.02, 0.006); mb.box(0, -0.07, 0.006, 0.022, 0.072, 0.006); mb.lay(-1).col(0.13, 0.13, 0.14, 0.6); mb.box(0, 0, -0.004, 0.06, 0.05, 0.014);
+    for (const [px, py, r, g, b] of [[0.075, 0.012, 0.9, 0.2, 0.15], [-0.075, 0.012, 0.3, 0.75, 0.35], [0.095, -0.006, 0.9, 0.7, 0.2], [-0.095, -0.006, 0.4, 0.6, 0.95]]) { mb.lay(-1).col(r, g, b, 0.6); mb.box(px, py, -0.004, 0.007, 0.007, 0.006); }
+    for (const f of [1, -1]) { // 戴手套的雙手（十點十分位置）與賽車服袖口
+      const a = 0.42, hx = f * Math.cos(a) * 0.17, hy = Math.sin(a) * 0.17, T = M4.mul(M4.create(), M4.translate(M4.create(), hx, hy, 0), M4.rotZ(M4.create(), f * (a - 0.1))), G = [0.045, 0.045, 0.05, 1]; mb.m = T;
+      mb.lay(-1).col(...G); mb.ellipsoid(f * 0.022, -0.006, -0.022, 0.026, 0.047, 0.021, 14, 9); for (let k = 0; k < 4; k++) { mb.ellipsoid(f * 0.012, 0.028 - k * 0.0215, 0.014, 0.026, 0.0105, 0.014, 9, 6); mb.ellipsoid(f * -0.006, 0.028 - k * 0.0215, 0.018, 0.016, 0.0098, 0.011, 8, 5); } mb.ellipsoid(f * -0.004, 0.035, -0.02, 0.012, 0.03, 0.012, 9, 7);
+      mb.lay(CM.ACCENT).col(1, 1, 1, 1); mb.ellipsoid(f * 0.026, 0.0, -0.0375, 0.013, 0.026, 0.007, 10, 6);
+      mb.lay(-1).col(...G); mb.ellipsoid(f * 0.04, -0.05, -0.05, 0.03, 0.034, 0.036, 12, 8); mb.lay(-1).col(1, 1, 1, 0.2); mb.ellipsoid(f * 0.062, -0.1, -0.105, 0.037, 0.062, 0.066, 12, 9); mb.ellipsoid(f * 0.085, -0.17, -0.18, 0.046, 0.085, 0.085, 12, 9); mb.m = null; }
     CARM.steer = mb.build(); }
   buildDriverMeshes();
-}
-function buildCarKit(sp) {
-  const mb = new MB(4096), T = M4.create(), R0 = M4.create();
-  const at = (x, y, z, ry = 0, rx = 0) => { M4.translate(T, x, y, z); if (ry) M4.mul(T, T, M4.rotY(R0, ry)); if (rx) M4.mul(T, T, M4.rotX(R0, rx)); mb.m = T; };
-  const topY = z => { const p = carProfile(z, sp); return p.belt + p.g; };
-  mb.col(0.03, 0.03, 0.035, 0.6);
-  if (sp.wing === 'gt') { // 雙層 GT 尾翼、端板、鵝頸式支架
-    at(0, 1.33, -2.14, 0, -0.07); mb.box(0, 0, 0, 0.84, 0.014, 0.17); mb.box(0, 0.045, -0.1, 0.84, 0.01, 0.07); mb.box(0, 0.03, -0.17, 0.84, 0.02, 0.008); mb.m = null;
-    for (const sx of [-1, 1]) { mb.box(sx * 0.85, 1.32, -2.14, 0.01, 0.11, 0.22); mb.box(sx * 0.42, 1.2, -2.0, 0.012, 0.025, 0.07); mb.box(sx * 0.42, 1.13, -1.94, 0.012, 0.06, 0.03); mb.box(sx * 0.42, 1.27, -2.05, 0.012, 0.04, 0.03); }
-  } else if (sp.wing === 'duck') { // 鴨尾擾流（車色）
-    const z = -2.1, y = topY(z); mb.col(0, 0, 0, 0.1); at(0, y + 0.015, z, 0, -0.32); mb.box(0, 0, 0, 0.72, 0.012, 0.1); mb.m = null;
-  } else if (sp.wing === 'roof') { // 車頂尾翼
-    const z = sp.roofR + 0.02, y = topY(z) + 0.02; mb.col(0.03, 0.03, 0.035, 0.6); at(0, y, z - 0.12, 0, 0.16); mb.box(0, 0, 0, 0.6, 0.014, 0.15); mb.m = null;
-    for (const sx of [-1, 1]) mb.box(sx * 0.6, y - 0.03, z - 0.12, 0.012, 0.05, 0.15);
-  } else { // 小尾唇（車色）
-    const z = -2.12, y = topY(z); mb.col(0, 0, 0, 0.1); mb.box(0, y + 0.012, z, 0.6, 0.01, 0.05);
-  }
-  // 前下巴、導流翼片
-  const gt = sp.wing === 'gt';
-  mb.col(0.02, 0.02, 0.02, 1); mb.box(0, 0.1, 2.12, gt ? 0.88 : 0.72, 0.012, gt ? 0.21 : 0.1);
-  if (sp.canard) for (const sx of [-1, 1]) { mb.box(sx * 0.87, 0.14, 2.14, 0.008, 0.04, 0.17); for (const y of [0.3, 0.38]) { at(sx * 0.83, y, 2.05, 0, 0); M4.mul(T, T, M4.rotZ(R0, sx * 0.25)); mb.box(0, 0, 0, 0.1, 0.006, 0.07); } mb.m = null; }
-  // 側裙
-  for (const sx of [-1, 1]) mb.box(sx * 0.9, 0.17, 0, gt ? 0.035 : 0.02, gt ? 0.035 : 0.02, 0.98);
-  // 後擾流
-  if (gt) { mb.box(0, 0.2, -2.18, 0.7, 0.07, 0.1); for (let k = -3; k <= 3; k++) mb.box(k * 0.19, 0.2, -2.22, 0.008, 0.08, 0.12); }
-  else mb.box(0, 0.2, -2.16, 0.62, 0.045, 0.08);
-  // 排氣管
-  mb.col(0.62, 0.62, 0.64, 0.3); for (const sx of sp.exhaust) { at(sx, 0.2, -2.36, 0, PI / 2); mb.cyl(0, 0, 0, 0.042, 0.042, 0.18, 12, false); mb.m = null; }
-  mb.col(0.01, 0.01, 0.01, 1); for (const sx of sp.exhaust) { at(sx, 0.2, -2.355, 0, PI / 2); mb.cyl(0, 0, 0, 0.033, 0.033, 0.01, 10, true, true); mb.m = null; }
-  // 後視鏡：車色外殼、黑色底座、鏡面
-  for (const sx of [-1, 1]) {
-    mb.col(0.03, 0.03, 0.03, 1); mb.box(sx * 0.9, 0.955, 0.64, 0.05, 0.012, 0.025);
-    mb.col(0, 0, 0, 0.1); mb.ellipsoid(sx * 0.99, 0.99, 0.63, 0.085, 0.052, 0.058, 12, 7);
-    mb.col(0.7, 0.72, 0.75, 0.3); mb.q4([sx * 1.06, 0.955, 0.582], [sx * 0.93, 0.955, 0.582], [sx * 0.93, 1.025, 0.582], [sx * 1.06, 1.025, 0.582]);
-  }
-  // 雨刷
-  { const z = sp.cabF - 0.05, y = carProfile(z, sp).belt + 0.03; mb.col(0.02, 0.02, 0.02, 1); at(0.22, y, z, 0.12); mb.box(0, 0, 0, 0.27, 0.007, 0.01); at(-0.3, y, z, 0.1); mb.box(0, 0, 0, 0.27, 0.007, 0.01); mb.m = null; }
-  // 鯊魚鰭天線
-  { const z = sp.roofR + 0.18; mb.col(0.02, 0.02, 0.02, 0.6); mb.ellipsoid(0, topY(z) + 0.012, z, 0.025, 0.045, 0.1, 8, 6); }
-  if (gt) { mb.col(0.85, 0.08, 0.05, 1); mb.box(-0.55, 0.21, 2.22, 0.035, 0.015, 0.03); mb.col(0.62, 0.62, 0.64, 0.3); for (const sx of [-1, 1]) mb.cyl(sx * 0.55, 0.79, 1.96, 0.018, 0.018, 0.012, 8, true); }
-  return mb.build();
-}
-function buildCarBody(sp) {
-  const NZ = 124, M = 40, zf = CARGEO.zf;
-  const P = [], zone = [], ghv = [];
-  for (let i = 0; i <= NZ; i++) {
-    const t = i / NZ * 2 - 1, z = zf * Math.sign(t) * (1 - Math.pow(1 - Math.abs(t), 1.7));
-    const pr = carProfile(z, sp), W = Math.max(pr.W, 0.0005), cab = smooth(0.02, 0.2, pr.g);
-    const bul = 0.045 * Math.exp(-(((Math.abs(z) - CARGEO.zw) / 0.5) ** 2));
-    const top = pr.belt + pr.g, wg = lerp(0.9, 0.615 / 0.925, cab);
-    // 腰線稜角：側面中段一道外凸的線條
-    const crease = 0.012 * smooth(-1.9, -1.2, z) * smooth(2.0, 1.4, z);
-    const C = [[0, pr.fl], [W * 0.8, pr.fl], [W * 0.985, pr.fl + 0.1], [W + bul, lerp(pr.fl, pr.belt, 0.5)], [W * 0.99 + bul * 0.5 + crease, pr.belt - 0.11], [W * 0.945, pr.belt - 0.005],
-    [W * lerp(0.86, 0.9, cab), pr.belt + lerp(0.012, 0.03, cab)], [W * wg, top - lerp(0.0, 0.06, cab) + (1 - cab) * 0.03], [W * wg * lerp(0.4, 0.72, cab), top + lerp(0.045, 0.0, cab)], [0, top + lerp(0.05, 0.022, cab)]];
-    for (let j = 0; j <= M; j++) {
-      const f = j / M * (C.length - 1), k = Math.min(C.length - 2, Math.floor(f)), u = f - k;
-      const p0 = C[Math.max(0, k - 1)], p1 = C[k], p2 = C[k + 1], p3 = C[Math.min(C.length - 1, k + 2)];
-      const cr = (a, b, c, d) => 0.5 * ((2 * b) + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (-a + 3 * b - 3 * c + d) * u * u * u);
-      let x = cr(p0[0], p1[0], p2[0], p3[0]), y = cr(p0[1], p1[1], p2[1], p3[1]);
-      if (j === 0 || j === M) x = 0; x = Math.max(0, x);
-      P.push(x, y, z);
-      zone.push(f < 5.5 ? 0 : f < 7.25 ? 1 : 2); ghv.push(sat((f - 6) / 1.0));
-    }
-  }
-  const V = M + 1, pos = [], nrm = [], uv = [], col = [], idx = [];
-  const NN = new Float32Array(P.length);
-  for (let i = 0; i <= NZ; i++) for (let j = 0; j <= M; j++) {
-    const o = (i * V + j) * 3, ia = (Math.max(0, i - 1) * V + j) * 3, ib = (Math.min(NZ, i + 1) * V + j) * 3, ja = (i * V + Math.max(0, j - 1)) * 3, jb = (i * V + Math.min(M, j + 1)) * 3;
-    const ax = P[ib] - P[ia], ay = P[ib + 1] - P[ia + 1], az = P[ib + 2] - P[ia + 2], bx = P[jb] - P[ja], by = P[jb + 1] - P[ja + 1], bz = P[jb + 2] - P[ja + 2];
-    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; let l = Math.hypot(nx, ny, nz);
-    if (l < 1e-7) { nx = 0; ny = 0; nz = i < NZ / 2 ? -1 : 1; l = 1; }
-    NN[o] = nx / l; NN[o + 1] = ny / l; NN[o + 2] = nz / l;
-  }
-  { const o = ((NZ >> 1) * V + 8) * 3; if (NN[o] < 0) for (let k = 0; k < NN.length; k++) NN[k] = -NN[k]; }
-  for (let side = 0; side < 2; side++) {
-    const sx = side ? -1 : 1, base = pos.length / 3;
-    for (let k = 0; k < P.length / 3; k++) { pos.push(P[k * 3] * sx, P[k * 3 + 1], P[k * 3 + 2]); nrm.push(NN[k * 3] * sx, NN[k * 3 + 1], NN[k * 3 + 2]); uv.push(zone[k], ghv[k], 0); col.push(255, 255, 255, 255); }
-    for (let i = 0; i < NZ; i++) for (let j = 0; j < M; j++) { const a = base + i * V + j, b = a + V; if (!side) idx.push(a, b + 1, b, a, a + 1, b + 1); else idx.push(a, b, b + 1, a, b + 1, a + 1); }
-  }
-  return mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: new Float32Array(uv), size: 3 }, { loc: 3, data: new Uint8Array(col), size: 4, type: gl.UNSIGNED_BYTE, norm: true }], new Uint16Array(idx));
 }
 // 車主：分段人形，關節在原點，肢段沿 -Y 延伸
 function buildDriverMeshes() {
@@ -472,12 +465,12 @@ function buildDriverMeshes() {
     C(mb, SOLE); mb.box(0, -0.462, 0.05, 0.05, 0.008, 0.12); });
 }
 const LIVERIES = [
-  { name: '稜線紅', body: [0.52, 0.02, 0.02], accent: [0.92, 0.92, 0.9] }, { name: '茶園綠', body: [0.02, 0.2, 0.09], accent: [0.9, 0.72, 0.08] },
-  { name: '晨霧白', body: [0.82, 0.82, 0.8], accent: [0.05, 0.16, 0.5] }, { name: '柏油黑', body: [0.02, 0.02, 0.024], accent: [0.85, 0.3, 0.02] },
-  { name: '標線黃', body: [0.8, 0.5, 0.02], accent: [0.03, 0.03, 0.03] }, { name: '海峽藍', body: [0.02, 0.1, 0.42], accent: [0.9, 0.9, 0.9] },
-  { name: '紅土橙', body: [0.7, 0.16, 0.02], accent: [0.03, 0.03, 0.03] }, { name: '銀灰', body: [0.3, 0.31, 0.33], accent: [0.7, 0.04, 0.04] }
+  { name: '稜線紅', body: [0.4, 0.008, 0.012], accent: [0.86, 0.86, 0.84] }, { name: '茶園綠', body: [0.008, 0.115, 0.05], accent: [0.85, 0.6, 0.05] },
+  { name: '晨霧白', body: [0.74, 0.74, 0.72], accent: [0.02, 0.09, 0.42] }, { name: '柏油黑', body: [0.011, 0.011, 0.014], accent: [0.85, 0.22, 0.01] },
+  { name: '標線黃', body: [0.76, 0.42, 0.006], accent: [0.015, 0.015, 0.016] }, { name: '海峽藍', body: [0.006, 0.06, 0.34], accent: [0.85, 0.85, 0.86] },
+  { name: '紅土橙', body: [0.66, 0.11, 0.006], accent: [0.015, 0.015, 0.016] }, { name: '銀灰', body: [0.27, 0.28, 0.3], accent: [0.62, 0.02, 0.025] }
 ];
-const _cs = M4.create(), _cm = M4.create(), _wm = M4.create(), _t1 = M4.create(), _t2 = M4.create();
+const _cm = M4.create(), _wm = M4.create(), _t1 = M4.create(), _t2 = M4.create();
 function carMatrix(c, out) {
   const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), cp = Math.cos(c.pitch), sp = Math.sin(c.pitch), cr = Math.cos(c.roll), sr = Math.sin(c.roll);
   const fx = sy * cp, fy = sp, fz = cy * cp;         // forward
@@ -495,45 +488,70 @@ function setDamageUniforms(c, P, deform) {
   gl.uniform4fv(P.u('uDent[0]'), c.dents || _noDent);
   gl.uniform4f(P.u('uDmg'), wreckOf(c), (c.dmg || 0) / DMG_MAX, deform ? 1 : 0, c.broken ? 1 : 0);
 }
-function drawCar(c, P, shadow, inside) {
-  carMatrix(c, _cm);
-  const CM = CARM.models[c.model || 0], sp = CM.sp, sc = sp.scale;
-  M4.mul(_cs, _cm, M4.scale(_t2, sc[0], sc[1], sc[2]));
-  gl.uniformMatrix4fv(P.u('uModel'), false, _cs);
-  setDamageUniforms(c, P, true);
-  if (!shadow) { gl.uniform4f(P.u('uCab'), sp.cabF, sp.roofF, sp.roofR, sp.cabR); gl.uniform4f(P.u('uCab2'), sp.bpil, sp.cpil, 0, 0); gl.uniform4fv(P.u('uCarOpt'), sp.opt); }
-  if (!shadow) {
-    gl.uniform3fv(P.u('uBody'), c.liv.body); gl.uniform3fv(P.u('uAccent'), c.liv.accent);
-    gl.uniform4f(P.u('uP'), 0, 0, c.brakeLight || 0, 0); gl.uniform1f(P.u('uInside'), inside ? 1 : 0);
-  }
-  gl.bindVertexArray(CM.body.vao); gl.drawElements(gl.TRIANGLES, CM.body.count, CM.body.itype, 0);
-  if (!shadow) gl.uniform4f(P.u('uP'), 2, 0, 0, 0);
-  gl.bindVertexArray(CM.kit.vao); gl.drawElements(gl.TRIANGLES, CM.kit.count, CM.kit.itype, 0);
-  if (!shadow) { gl.uniform4f(P.u('uP'), 3, (c.idx || 0) % 8, 0, 0); bindTex(0, TEX.plate); gl.bindVertexArray(CARM.plate.vao); gl.drawElements(gl.TRIANGLES, CARM.plate.count, CARM.plate.itype, 0); }
-  if (inside && !shadow) {
-    gl.uniform4f(P.u('uP'), 2, 0, 0, 0); gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0);
-    gl.bindVertexArray(CARM.cabin.vao); gl.drawElements(gl.TRIANGLES, CARM.cabin.count, CARM.cabin.itype, 0);
-    M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.84, 0.36)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -(c.steer || 0) * 3.2));
-    gl.uniformMatrix4fv(P.u('uModel'), false, _t1); gl.bindVertexArray(CARM.steer.vao); gl.drawElements(gl.TRIANGLES, CARM.steer.count, CARM.steer.itype, 0);
-  }
-  gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0);
-  if (!shadow) gl.uniform4f(P.u('uP'), 1, 0, 0, 0);
-  gl.bindVertexArray(CARM.wheel.vao);
+// 細節等級：2＝可看進車內的近車、1＝中距離（不透明玻璃、簡化車身）、0＝遠車
+function carLod(c) { const d = Math.hypot(c.x - CAM.pos[0], c.y - CAM.pos[1], c.z - CAM.pos[2]) * CAM.fov / 1.05, n = REN.q === QUALITY.high ? 32 : REN.q === QUALITY.med ? 24 : REN.q === QUALITY.low ? 13 : 0; return d < n ? 2 : d < n * 1.6 + 26 ? 1 : 0; }
+const drawM = m => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); };
+function setCarUniforms(c, P, M, lod, inside) {
+  const sp = M.sp, o = sp.opt;
+  gl.uniform4f(P.u('uCab'), sp.cabF, sp.roofF, sp.roofR, sp.cabR); gl.uniform4f(P.u('uCab2'), sp.bpil, sp.cpil, M.hatch, M.nts); gl.uniform4f(P.u('uCarOpt'), o[0], o[1], o[2], o[3]);
+  gl.uniform4f(P.u('uGeo'), M.A, M.zw, M.sill, lod); gl.uniform4fv(P.u('uQ[0]'), M.q); gl.uniform1fv(P.u('uQr[0]'), M.qr); gl.uniform4fv(P.u('uTs[0]'), M.ts);
+  const i = (c.idx || 0) % 8, k = CAR_NUMS[i]; gl.uniform3f(P.u('uNum'), k / 10 | 0, k % 10, i); gl.uniform3fv(P.u('uBody'), c.liv.body); gl.uniform3fv(P.u('uAccent'), c.liv.accent); gl.uniform1f(P.u('uInside'), inside ? 1 + clamp((c.d || 0) + 20, 0, 40) / 100 : 0);
+}
+// 各車輪的座標；fn(i, 矩陣, 旋轉角)
+function eachWheel(c, M, fn) {
   const wr = wreckOf(c);
   for (let w = 0; w < 4; w++) {
     const front = w < 2, sx = (w & 1) ? -1 : 1;
-    M4.translate(_t1, sx * CARGEO.track * sc[0], CARGEO.wr - (c.heave || 0) * 0.6, (front ? CARGEO.zw : -CARGEO.zw) * sc[2]);
-    M4.mul(_wm, _cm, _t1);
-    if (front && c.steer) M4.mul(_wm, _wm, M4.rotY(_t2, c.steer));
-    // 全毀時左前輪外傾、右後輪內傾
-    if (wr > 0.5 && w === 0) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.24 * wr));
+    M4.translate(_t1, sx * CARGEO.track * (M.sp.dsg.wid || 1), CARGEO.wr - (c.heave || 0) * 0.6, front ? M.zw : -M.zw); M4.mul(_wm, _cm, _t1);
+    { const st = c.sv === undefined ? c.steer : c.sv; if (front && st) M4.mul(_wm, _wm, M4.rotY(_t2, st)); }
+    if (wr > 0.5 && w === 0) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.24 * wr)); // 全毀時左前輪外傾、右後輪內傾
     if (wr > 0.5 && w === 3) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.12 * wr));
     if (sx < 0) M4.mul(_wm, _wm, M4.rotY(_t2, PI));
-    const spin = (c.spin || 0) * sx;
-    M4.mul(_wm, _wm, M4.rotX(_t2, spin));
-    gl.uniformMatrix4fv(P.u('uModel'), false, _wm);
-    if (!shadow) gl.uniform4f(P.u('uP'), 1, -spin, 0, c.v || 0);
-    gl.drawElements(gl.TRIANGLES, CARM.wheel.count, CARM.wheel.itype, 0);
+    fn(w, (c.spin || 0) * sx);
+  }
+}
+const _whub = M4.create();
+function drawCar(c, P, shadow, inside) {
+  carMatrix(c, _cm);
+  const M = CARM.models[c.model || 0], lod = inside ? 2 : carLod(c); if (!shadow) c.lod = lod;
+  const use = (prog, mode) => { // 車身與零件是兩個著色器，各自要設定一次
+    if (!shadow) { P = useProg(prog); setCarUniforms(c, P, M, lod, inside); gl.uniform4f(P.u('uP'), mode, 0, c.brakeLight || 0, c.v || 0); }
+    gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P, true);
+  };
+  if (!shadow) { bindTex(0, TEX.plate); bindTex(1, TEX.livery); }
+  use(PROGS.car, 0); drawM(lod === 2 && (!shadow || c === GAME.player) ? M.body : M.low);
+  if (!shadow) use(PROGS.carkit, 2);
+  if (M.wing) drawM(M.wing);
+  if (lod > 0 && !shadow) drawM(M.kit);
+  if (lod === 2 && !shadow) { // 內裝（可從車窗看到；車內視角共用，只差沒有車手）
+    gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
+    if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
+    drawM(inside ? CARM.cabin : CARM.cabinD);
+    if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
+  }
+  gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0);
+  if (!shadow) gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
+  const W = lod === 2 && !shadow ? M.wheel : CARM.wheelLow;
+  eachWheel(c, M, (w, spin) => {
+    if (W.hub) { gl.uniformMatrix4fv(P.u('uModel'), false, _wm); drawM(W.hub); }
+    M4.mul(_whub, _wm, M4.rotX(_t2, spin)); gl.uniformMatrix4fv(P.u('uModel'), false, _whub); drawM(W.spin);
+  });
+}
+// 半透明層：接地陰影 → 輪圈旋轉模糊 → 車窗與燈殼（由遠到近）
+const _gl = [];
+function drawCarsGlass() {
+  _gl.length = 0;
+  for (const c of GAME.cars) { if (c === GAME.player && REN.cockpitOn) continue; if (!c.lod || !sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3.4)) continue; c.camD = (c.x - CAM.pos[0]) ** 2 + (c.z - CAM.pos[2]) ** 2; _gl.push(c); }
+  if (!_gl.length) return; _gl.sort((a, b) => b.camD - a.camD);
+  const P = useProg(PROGS.carglass); bindTex(0, TEX.plate); bindTex(1, TEX.livery);
+  for (const c of _gl) {
+    const M = CARM.models[c.model || 0]; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, false); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P, true);
+    const lift = Math.abs(c.roll || 0) + (c.air ? 1 : 0); if (lift < 0.35) { gl.uniform4f(P.u('uP'), 8, 1 - lift * 2.5, 0, 0); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-3, -6); drawM(CARM.blob); gl.disable(gl.POLYGON_OFFSET_FILL); }
+    if (c.lod < 2) continue;
+    gl.enable(gl.CULL_FACE); const bl = smooth(9, 24, Math.abs(c.v || 0));
+    if (bl > 0.02) { gl.uniform4f(P.u('uP'), 7, bl, 0, c.v); eachWheel(c, M, () => { gl.uniformMatrix4fv(P.u('uModel'), false, _wm); drawM(M.wheel.blur); }); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); }
+    gl.uniform4f(P.u('uP'), 6, 0, 0, 0); drawM(M.glass);
+    gl.uniform4f(P.u('uP'), 5, 0, 0, 0); drawM(M.body); gl.disable(gl.CULL_FACE);
   }
 }
 // 拋錨後站在車旁、雙手一攤的車主

@@ -182,7 +182,7 @@ function buildHeartMesh() {
 }
 const _hm = M4.create(), _hr = M4.create(), _ht = {};
 function drawHearts() {
-  const P = useProg(PROGS.car); gl.disable(gl.CULL_FACE);
+  const P = useProg(PROGS.carkit); gl.disable(gl.CULL_FACE);
   gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); gl.uniform4f(P.u('uP'), 4, 0, 0, 0); gl.uniform1f(P.u('uInside'), 0);
   for (const h of HAZ.hearts) {
     if (h.got) continue;
@@ -239,6 +239,7 @@ function startSpin(c) {
   c.oilCD = SPIN_DUR + 2; toast('壓到油漬，車子打轉了！');
 }
 function stepSpecial(c, dt) {
+  if (c.air || c.spinO) driftReset(c);
   if (c.oilCD > 0) c.oilCD -= dt;
   if (c.air) {
     const A = c.air; A.t += dt; const f = Math.min(1, A.t / ROLL_DUR), e = f * f * (3 - 2 * f);

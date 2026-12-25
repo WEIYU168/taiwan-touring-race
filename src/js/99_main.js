@@ -7,7 +7,7 @@ async function loadRoute(key) {
   GAME.cars = []; GAME.player = null; GAME.state = 'boot';
   await prog(22, '測繪路線'); freeWorld(); RES.on = true;
   applyRoute(key);
-  buildTrack(); ROUTE.init(); planHazards(); buildTerrainData(); prepareJunctions(); planProps();
+  buildTrack(); planHazards(); buildTerrainData(); prepareJunctions(); planProps();
   await prog(46, '堆疊地形與海岸');
   buildTerrainMeshes(); buildRoad();
   await prog(64, '種下沿線植被');
@@ -22,18 +22,19 @@ async function loadRoute(key) {
   for (const o of $('sRoute').children) o.setAttribute('aria-pressed', o.dataset.v === key ? 'true' : 'false');
   for (const k in HUDC) delete HUDC[k];
   try { localStorage.setItem('r139_route', key); } catch (e) { }
+  await progsReady(); // 第一次載入時等著色器編完
   CS.init = false; REN.forceFar = true; WORLD_READY = true;
   showMenu(); document.body.classList.add('ready');
 }
 async function boot() {
   const canvas = $('gl');
   if (!initGL(canvas)) { $('loadTxt').textContent = '此瀏覽器不支援 WebGL2，請改用新版 Chrome、Edge、Firefox 或 Safari。'; return; }
-  await prog(5, '調製天空與材質');
+  startPrograms(); await prog(5, '調製天空與材質');
   initRender(); initSky();
   buildNoiseTex(); buildGroundTex(); buildLeafTex(); buildPropTex(); buildDecalTex();
   await prog(14, '組裝房車與樹種');
   buildVegMeshes(); buildCarMeshes(); buildHeartMesh(); initFX();
-  SCENE.opaque.push(drawCars, drawProps, drawHazards, drawVegMain); SCENE.shadow.push(drawCarsShadow, drawPropsShadow, drawHazardsShadow, drawVegShadow); SCENE.cockpit.push(drawCockpit); SCENE.blend.push(drawFX);
+  SCENE.opaque.push(drawCars, drawProps, drawHazards, drawVegMain); SCENE.shadow.push(drawCarsShadow, drawPropsShadow, drawHazardsShadow, drawVegShadow); SCENE.cockpit.push(drawCockpit); SCENE.blend.push(drawSkids, drawCarsGlass, drawFX);
   const touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0; REN.touch = touch; if (touch) document.body.classList.add('touch');
   let qk = touch ? 'med' : 'high', rk = 'kenting'; // 沒選過賽道時預設墾丁；畫質預設：電腦「精緻」、手機平板「標準」
   try { const s = localStorage.getItem('r139_q'); if (s && QUALITY[s]) qk = s; } catch (e) { } // 賽道每次開啟都從墾丁開始（沒選賽道的預設），不再沿用上次的選擇
@@ -42,7 +43,7 @@ async function boot() {
   GAME.qPref = qk; setQuality(qk); setTimeOfDay('day'); resizeRender(canvas);
   setupUI(canvas, qk);
   await loadRoute(rk);
-  let last = performance.now(), acc = 0, slow = 0, vslow = 0, fast = 0, n = 0, lastState = '';
+  let last = performance.now(), acc = 0, n = -20, good = 0, bestT = 0, lastState = '';
   const TIERS = ['high', 'med', 'low']; // 自動降級：一般最低到「標準」，嚴重卡頓才到「流暢」；「省電」只有玩家自己選才會用
   function frame(t) {
     requestAnimationFrame(frame);
@@ -55,13 +56,19 @@ async function boot() {
     if (window.__cam) { const c = window.__cam; setCameraLook(c[0], c[1], c[2], c[3], c[4], c[5]); CAM.fov = 55 * DEG; REN.focus = [c[3], c[4], c[5]]; }
     updateHUD(dt);
     REN.stats.tris = 0; renderFrame(dt); updateNameTags();
-    // 畫質優先：開賽時回到玩家選的畫質與完整解析度；真的卡頓才調降
-    if (GAME.state !== lastState) { if (GAME.state === 'count') { if (REN.qkey !== GAME.qPref) { setQuality(GAME.qPref); setSeg('sQ', GAME.qPref); } REN.scale = 1; acc = 0; slow = 0; vslow = 0; fast = 0; n = 0; } lastState = GAME.state; }
-    // 動態解析度 → 仍卡頓則自動降一級畫質。對戰中只有嚴重卡頓（低於約 22 張/秒）才動作
-    if (!window.__manual && raw < 0.5) { n++; if (raw > 0.034) slow++; else if (raw < 0.025) fast++; if (raw > 0.045) vslow++; acc += raw;
-      if (acc > 3) { const bad = vslow > n * 0.6, racing = GAME.online && (GAME.state === 'count' || GAME.state === 'racing');
-        if (bad || (!racing && slow > n * 0.6)) { if (REN.scale > (bad ? 0.75 : 0.9)) REN.scale *= 0.9; else { const i = TIERS.indexOf(REN.qkey), floor = TIERS.indexOf(bad ? 'low' : 'med'); if (i >= 0 && i < floor) { setQuality(TIERS[i + 1]); REN.scale = 1; setSeg('sQ', TIERS[i + 1]); toast('已自動調整畫質為「' + QUALITY[TIERS[i + 1]].name + '」以維持流暢'); } } }
-        else if (fast > n * 0.8 && REN.scale < 1) REN.scale = Math.min(1, REN.scale * 1.08); acc = 0; slow = 0; vslow = 0; fast = 0; n = 0; } }
+    // 畫質優先：開賽時回到玩家選的畫質與完整解析度
+    if (GAME.state !== lastState) { if (GAME.state === 'count') { if (REN.qkey !== GAME.qPref) { setQuality(GAME.qPref); setSeg('sQ', GAME.qPref); } REN.scale = 1; acc = 0; n = -20; good = 0; } lastState = GAME.state; }
+    // 流暢度管理：每 2.5 秒看一次平均每張花的時間。太慢時依序：關多重取樣（邊緣仍由 FXAA 平滑，看起來幾乎一樣、省三成以上時間，之後不再開）
+    // → 解析度小幅下降（最低八成）→ 降一級畫質（最低到「標準」，嚴重卡頓才到「流暢」）。對戰中只有明顯卡頓才降解析度或畫質
+    if (!window.__manual && raw < 0.5 && ++n > 0) { acc += raw;
+      if (acc > 2.5) { const t = acc / n, bad = t > 1 / 22, battle = GAME.online && (GAME.state === 'count' || GAME.state === 'racing'), sc = REN.scale; let ch = true;
+        if (REN.msaa && t > 1 / 42) { REN.noMsaa = true; REN.w = 0; }
+        else if (battle ? t > 1 / 25 : t > (sc > 0.95 ? 1 / 46 : sc > 0.85 ? 1 / 38 : 1 / 30)) {
+          bestT = performance.now(); good = 0;
+          if (sc > 0.85) REN.scale = sc > 0.95 ? 0.9 : 0.8;
+          else { const i = TIERS.indexOf(REN.qkey), floor = TIERS.indexOf(bad ? 'low' : 'med'); if (i >= 0 && i < floor) { setQuality(TIERS[i + 1]); REN.scale = 1; setSeg('sQ', TIERS[i + 1]); toast('已自動調整畫質為「' + QUALITY[TIERS[i + 1]].name + '」以維持流暢'); } else ch = false; }
+        } else { ch = false; good = t < 1 / 54 ? good + 1 : 0; if (good > 2 && sc < 1 && performance.now() - bestT > 25000) { REN.scale = sc < 0.85 ? 0.9 : 1; good = 0; ch = true; } }
+        acc = 0; n = ch ? -20 : 0; } } // 換設定後先略過 20 張，不把重建畫布的停頓算進去
     window.READY = true;
   }
   requestAnimationFrame(frame);

@@ -36,8 +36,13 @@ in vec2 vUV; out vec4 oCol; uniform vec3 uSunD; uniform float uTurb;
 ${ATMO_GLSL}
 void main(){
   float az = (vUV.x - .5)*6.2831853; float v = clamp((vUV.y - .02)/.96, 0., 1.); float y = v*v; float h = sqrt(max(1.-y*y, 0.));
-  vec3 d = vec3(sin(az)*h, y, cos(az)*h);
+  float ya = y < .06 ? .03 + y*y/.12 : y; // 貼近地平線的兩度內不再往下算（單次散射在那裡會變成一條暗帶），平順接到海面與霧色
+  h = sqrt(max(1.-ya*ya, 0.)); vec3 d = vec3(sin(az)*h, ya, cos(az)*h);
   vec3 c = atmosphere(d, uSunD, uTurb);
+  // 單次散射的地平線會偏褐黃：白天補上多次散射，成為帶藍的白色水氣
+  float day = smoothstep(.14, .5, uSunD.y); vec3 dh = vec3(sin(az)*.9968, .08, cos(az)*.9968); float L = max(dot(c, vec3(.3,.55,.15)), dot(atmosphere(dh, uSunD, uTurb), vec3(.3,.55,.15))*exp(-y*2.));
+  c = mix(c, L*vec3(.90, 1.0, 1.10)*1.04, day*exp(-y*7.5)*.94);
+  c += day*vec3(.028, .05, .085)*(1. - exp(-y*5.));
   // 太陽附近的 Mie 尖峰過亮處稍壓，保留暈光
   oCol = vec4(min(c, vec3(60.)), 1.);
 }`;
@@ -47,7 +52,7 @@ void main(){ vP = aPos; gl_Position = vec4(aPos, 1., 1.); }`;
 const SKY_FS = GLSL_HEAD + GLSL_LIGHT + `
 in vec2 vP; out vec4 oCol;
 uniform vec3 uCamR, uCamU, uCamF; uniform vec2 uTan; uniform vec4 uCloud; uniform vec4 uMount; // 遠山強度 ×3、方位旋轉
-float cl(vec2 p){ return texture(uNoise, p*.019).r*.56 + texture(uNoise, p*.051+.31).g*.27 + texture(uNoise, p*.13+.7).b*.13 + texture(uNoise, p*.33).a*.07; }
+float cl(vec2 p){ return texture(uNoise, p*.019).r*.60 + texture(uNoise, p*.047+.31).g*.28 + texture(uNoise, p*.12+.7).b*.10 + texture(uNoise, p*.31).a*.04; }
 float rid(float az, float f, float row){ return texture(uNoise, vec2(az*f*.15915494, row)).r*.6 + texture(uNoise, vec2(az*f*2.*.15915494, row+.37)).g*.28 + texture(uNoise, vec2(az*f*5.*.15915494, row+.11)).b*.12; }
 void main(){
   vec3 dir = normalize(uCamF + uCamR*vP.x*uTan.x + uCamU*vP.y*uTan.y);
@@ -83,6 +88,16 @@ void main(){
       col = mix(col, cc, al); occ = al;
     }
   }
+  // 貼近海平面的遠方積雲列
+  {
+    float a0 = atan(dir.x, dir.z), e0 = asin(clamp(dir.y, -1., 1.));
+    float bx = a0*2.2 + uCloud.y*.0004, hgt = .028 + .085*pow(texture(uNoise, vec2(bx*.31, .21)).r, 1.6)*(.4 + uCloud.x);
+    float pf = texture(uNoise, vec2(bx*1.1, e0*3.4 + .3)).g*.55 + texture(uNoise, vec2(bx*2.9, e0*8.)).b*.3 + texture(uNoise, vec2(bx*6.1, e0*17.)).a*.15;
+    float top = hgt*(.55 + .9*pf), base = .004, m = smoothstep(top, top*.72, e0)*smoothstep(-base, base*2.5, e0)*smoothstep(.36, .56, texture(uNoise, vec2(bx*.17, .63)).g + (pf - .5)*.25);
+    float lt = smoothstep(.1, 1., e0/max(top, .001))*(.65 + .5*pf);
+    vec3 far = mix(hor, uAmbSky.rgb*.7 + uSunCol.rgb*(.05 + .12*lt), .55*smoothstep(0., .05, e0));
+    col = mix(col, far, m*.72*(1. - occ*.6)); occ = max(occ, m*.8);
+  }
   // 遠山剪影：東側為中央山脈、集集大山、南投丘陵；西側為平原與海
   float az = atan(dir.x, dir.z);
   float el = asin(clamp(dir.y, -1., 1.));
@@ -96,15 +111,15 @@ void main(){
   vec3 mBase = vec3(.035, .06, .055) + uAmbSky.rgb*.10;
   float sunSide = .5 + .5*dot(normalize(vec2(dir.x, dir.z)), normalize(uSun.xz + vec2(1e-4)));
   vec3 mLit = mBase + uSunCol.rgb*.012*(1.-sunSide);
-  if(el < h0){ float f = 1.-exp(-hz*52000.); col = mix(mLit, hor, f*.985); occ = 1.; }
-  if(el < h1){ float f = 1.-exp(-hz*24000.); col = mix(mLit*.9, hor, f*.97); occ = 1.; }
-  if(el < h2){ float f = 1.-exp(-hz*11000.); col = mix(mLit*.8, hor, f*.95); occ = 1.; }
+  if(el < h0 && h0 > .0012){ float f = 1.-exp(-hz*52000.); col = mix(mLit, hor, f*.985); occ = 1.; }
+  if(el < h1 && h1 > .0012){ float f = 1.-exp(-hz*24000.); col = mix(mLit*.9, hor, f*.97); occ = 1.; }
+  if(el < h2 && h2 > .0012){ float f = 1.-exp(-hz*11000.); col = mix(mLit*.8, hor, f*.95); occ = 1.; }
   if(dir.y < 0.) col = mix(col, hor, smoothstep(0., -.03, dir.y));
   // 太陽
   float disc = smoothstep(.99990, .99996, mu);
   col = mix(col, fogColor(dir), uFogCol.w * (1. - smoothstep(-.05, .55, dir.y)*.55));
   col += uSunCol.rgb * 16. * disc * (1.-occ) * uCloud.w * (1. - uFogCol.w);
-  oCol = vec4(col, 1.);
+  oCol = vec4(dith(col), 1.);
 }`;
 
 // JS 版大氣（計算太陽色與環境光）
@@ -138,9 +153,7 @@ function sunTransJS(sy, turb) {
 }
 
 function initSky() {
-  mkProg('skylut', FSQ_VS, SKYLUT_FS);
-  mkProg('sky', SKY_VS, SKY_FS);
-  SKY.fb = mkFBO(SKY.W, SKY.H, { hdr: true });
+  SKY.fb = mkFBO(SKY.W, SKY.H, { hdr: true, a: true }); // 天空查表保留 16 位元精度
   gl.bindTexture(gl.TEXTURE_2D, SKY.fb.tex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
   SKY.lut = SKY.fb.tex;

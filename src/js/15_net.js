@@ -108,7 +108,7 @@ function netTick(dt) {
     const b = []; for (const c of GAME.cars) if (c.bot && c.ai) b.push([c.netId, +c.s.toFixed(2), +c.d.toFixed(2), +c.v.toFixed(2), +angDiff(c.yaw, trackAt(c.s, _at).th).toFixed(3), +(c.steer || 0).toFixed(2), c.brakeLight ? 1 : 0, c.dmg | 0, 0]);
     if (b.length) netSend({ t: 'b', b });
   }
-  netSend({ t: 's', ro: p.air ? +p.roll.toFixed(2) : 0, ay: p.air ? +(p.y - trackAt(p.s, _at).y).toFixed(2) : 0, k: p.dmg || 0, bk: p.broken ? 1 : 0, h: sendH && p.dents ? Array.from(p.dents, v => +v.toFixed(2)) : undefined, s: +p.s.toFixed(2), d: +p.d.toFixed(2), v: +p.v.toFixed(2), r: +angDiff(p.yaw, trackAt(p.s, _at).th).toFixed(3), st: +p.steer.toFixed(2), b: p.brakeLight });
+  netSend({ t: 's', ro: p.air ? +p.roll.toFixed(2) : 0, ay: p.air ? +(p.y - trackAt(p.s, _at).y).toFixed(2) : 0, k: p.dmg || 0, bk: p.broken ? 1 : 0, h: sendH && p.dents ? Array.from(p.dents, v => +v.toFixed(2)) : undefined, s: +p.s.toFixed(2), d: +p.d.toFixed(2), v: +p.v.toFixed(2), r: +angDiff(p.yaw, trackAt(p.s, _at).th).toFixed(3), st: +(p.sv === undefined ? p.steer : p.sv).toFixed(2), b: p.brakeLight });
 }
 // 遠端車輛：依最後收到的狀態沿賽道外插，再平滑追上
 const _rt = {};
@@ -123,7 +123,7 @@ function stepRemote(c, dt) {
   const t = trackAt(c.s, _rt);
   c.x = t.x + t.nx * c.d; c.z = t.z + t.nz * c.d;
   c.yaw += angDiff(t.th + (c.nrel || 0), c.yaw) * Math.min(1, dt * 10);
-  c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.latG = c.v * c.v * t.k; c.slip = 0; c.offroad = false;
+  c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.latG = c.v * c.v * t.k; c.offroad = false; { const ra = Math.abs(angDiff(c.yaw, t.th)); c.slip = ra < 0.9 ? smooth(0.08, 0.26, ra) * smooth(9, 15, c.v) : 0; } // 其他玩家甩尾時也看得到輪胎煙與胎痕
   c.gear = c.v < 18 ? 1 : c.v < 28 ? 2 : c.v < 38 ? 3 : c.v < 48 ? 4 : c.v < 58 ? 5 : 6;
   settleCar(c, dt, t);
   if (c.nro) { c.roll = c.nro; c.y += c.nay; }

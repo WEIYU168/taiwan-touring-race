@@ -1,9 +1,9 @@
 // ───────────────────────── 繪製管線 ─────────────────────────
 const QUALITY = {
-  min: { name: '省電', scale: 0.5, sh0: 1024, sh1: 0, msaa: 0, treeNear: 28, treeMid: 72, treeFar: 250, grass: 1, crop: 110, farEvery: 0, terr: 1400, bloom: false, sh0Every: 2 },
-  low: { name: '流暢', sh0Every: 2, scale: 0.62, sh0: 1024, sh1: 0, msaa: 0, treeNear: 42, treeMid: 105, treeFar: 380, grass: 55, crop: 140, farEvery: 0, terr: 1800, rays: true },
-  med: { name: '標準', scale: 0.82, sh0: 2048, sh1: 1024, msaa: 0, treeNear: 60, treeMid: 150, treeFar: 600, grass: 85, crop: 200, farEvery: 3, terr: 2600, ao: true, rays: true },
-  high: { name: '精緻', scale: 1.0, sh0: 2048, sh1: 2048, msaa: 4, treeNear: 80, treeMid: 190, treeFar: 820, grass: 110, crop: 240, farEvery: 2, terr: 3400, ao: true, rays: true }
+  min: { aniso: 1, detail: [12, 55], name: '省電', scale: 0.5, sh0: 1024, sh1: 0, msaa: 0, treeNear: 28, treeMid: 72, treeFar: 250, grass: 1, cov: 0.3, crop: 110, farEvery: 0, terr: 1400, bloom: false, sh0Every: 2 },
+  low: { aniso: 2, detail: [20, 95], name: '流暢', sh0Every: 2, scale: 0.62, sh0: 1024, sh1: 0, msaa: 0, treeNear: 42, treeMid: 105, treeFar: 380, grass: 55, cov: 0.45, crop: 140, farEvery: 0, terr: 1800, rays: true },
+  med: { aniso: 4, detail: [32, 145], name: '標準', scale: 0.82, sh0: 2048, sh1: 1024, msaa: 0, treeNear: 60, treeMid: 150, treeFar: 600, grass: 85, cov: 0.7, crop: 200, farEvery: 3, terr: 2600, ao: true, rays: true },
+  high: { aniso: 4, detail: [45, 190], name: '精緻', scale: 1.0, sh0: 2048, sh1: 2048, msaa: 4, treeNear: 80, treeMid: 190, treeFar: 820, grass: 120, cov: 1, crop: 240, farEvery: 2, terr: 3400, ao: true, rays: true }
 };
 const REN = { q: QUALITY.med, qkey: 'med', w: 0, h: 0, scale: 1, frame: 0, ubo: null, uboData: new Float32Array(84), sh: [null, null], shM: [M4.create(), M4.create()], shVP: [M4.create(), M4.create()], shC: [[0, 0, 0, 1], [0, 0, 0, 1]], bloom: [], lightsOn: 0, motion: 0, stats: { draws: 0, tris: 0 } };
 const SCENE = { shadow: [], opaque: [], blend: [], cockpit: [] };
@@ -27,22 +27,23 @@ void main(){
   float ndl = max(dot(n, uSun.xyz), 0.);
   float sh = shadowAt(vW, n);
   // 風化：霧面材質加入雨水垂流痕與斑駁，並以雜訊擾動法線
+  float nl = log2(length(fwidth(vW))*256. + 1e-6);
   if(m > .85 && vUV.z > -.5){
-    float st = texture(uNoise, vec2(vW.x*.9 + vW.z*.9, vW.y*.035)).r, bl = texture(uNoise, vW.xz*.11 + vW.y*.07).g;
+    float st = textureLod(uNoise, vec2(vW.x*.9 + vW.z*.9, vW.y*.035), max(nl - .5, 0.)).r, bl = textureLod(uNoise, vW.xz*.11 + vW.y*.07, max(nl - 3.2, 0.)).g;
     float hz = abs(n.y) < .5 ? 1. : 0.;
     base *= 1. - hz*.2*smoothstep(.45, .85, st) - .14*smoothstep(.35, .8, bl);
-    n = normalize(n + (texture(uNoise, vW.xz*1.7 + vW.y*1.3).rgb - .5)*.1);
+    n = normalize(n + (textureLod(uNoise, vW.xz*1.7 + vW.y*1.3, max(nl + .7, 0.)).rgb - .5)*.1);
   }
   ndl = max(dot(n, uSun.xyz), 0.);
   vec3 lit = base * (uSunCol.rgb * ndl * sh + ambientL(n));
   // 材質：a≥.9 霧面；.6 亮面漆；.3 金屬；.1 自發光
   float gloss = m < .2 ? 0. : m < .45 ? .75 : m < .75 ? .5 : .08;
   // 金屬表面的刷紋粗糙度變化
-  if(m >= .2 && m < .45) gloss *= .75 + .4*texture(uNoise, vW.xz*.6 + vW.y*2.1).b;
+  if(m >= .2 && m < .45) gloss *= .75 + .4*textureLod(uNoise, vW.xz*.6 + vW.y*2.1, max(nl + .8, 0.)).b;
   gloss = max(gloss, glass);
   if(gloss > .01){
     vec3 H = normalize(uSun.xyz + V); float rough = mix(.85, .22, gloss);
-    float F = .04 + .96*pow(1.-max(dot(n,V),0.), 5.);
+    float F = .04 + .96*fres5(dot(n,V));
     lit += uSunCol.rgb * sh * ndl * ggx(max(dot(n,H),0.), rough) * mix(.04, .5, gloss) * .25;
     vec3 R = reflect(-V, n);
     lit = mix(lit, skyAt(normalize(vec3(R.x, abs(R.y)+.02, R.z))) * mix(.6, 1., sh), F * gloss * (m < .45 && m >= .2 ? .55 : .8) );
@@ -61,7 +62,7 @@ precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; unif
 void main(){
   vec3 c = texture(uTex0, vUV + uTexel*vec2(-1.,-1.)).rgb + texture(uTex0, vUV + uTexel*vec2(1.,-1.)).rgb + texture(uTex0, vUV + uTexel*vec2(-1.,1.)).rgb + texture(uTex0, vUV + uTexel*vec2(1.,1.)).rgb;
   c *= .25;
-  if(uThr > 0.){ c = min(c, vec3(40.)); float l = max(c.r, max(c.g, c.b)); float k = max(l - uThr, 0.); k = k*k/(k + .6); c *= k/max(l, 1e-4); }
+  if(uThr > 0.){ c = clamp(c, vec3(0.), vec3(40.)); float l = max(c.r, max(c.g, c.b)); float k = max(l - uThr, 0.); k = k*k/(k + .6); c *= k/max(l, 1e-4); }
   oCol = vec4(c, 1.);
 }`;
 const POST_UP_FS = `#version 300 es
@@ -70,36 +71,30 @@ void main(){
   vec3 c = texture(uTex0, vUV + uTexel*vec2(-.5,-.5)).rgb + texture(uTex0, vUV + uTexel*vec2(.5,-.5)).rgb + texture(uTex0, vUV + uTexel*vec2(-.5,.5)).rgb + texture(uTex0, vUV + uTexel*vec2(.5,.5)).rgb;
   oCol = vec4(c*.25, 1.);
 }`;
-// 螢幕空間環境光遮蔽（半解析度，僅用深度重建法線）
+// 螢幕空間環境光遮蔽（半解析度）。平面的 1/z 在螢幕上是線性的，所以由左右、上下鄰點的 1/z 直接求出表面法線
 const POST_AO_FS = `#version 300 es
 precision highp float; in vec2 vUV; out vec4 oCol;
 uniform highp sampler2D uTex1; uniform vec4 uProj; uniform vec2 uTexel;
-float linZ(float d){ float z = d*2.-1.; return 2.*uProj.z*uProj.w/(uProj.w + uProj.z - z*(uProj.w - uProj.z)); }
-vec3 vpos(vec2 uv){ float z = linZ(textureLod(uTex1, uv, 0.).r); return vec3((uv*2.-1.)*uProj.xy*z, -z); }
+float iz(vec2 uv){ return mix(uProj.z, uProj.w, textureLod(uTex1, uv, 0.).r); } // 深度值換算成 1/z（uProj.zw＝1/近、1/遠）
 void main(){
-  float d0 = textureLod(uTex1, vUV, 0.).r;
-  if(d0 >= .99999){ oCol = vec4(1.); return; }
-  vec3 P = vpos(vUV);
-  vec3 a = vpos(vUV + vec2(uTexel.x, 0.)) - P, b = P - vpos(vUV - vec2(uTexel.x, 0.));
-  vec3 c = vpos(vUV + vec2(0., uTexel.y)) - P, e = P - vpos(vUV - vec2(0., uTexel.y));
-  vec3 dx = abs(a.z) < abs(b.z) ? a : b, dy = abs(c.z) < abs(e.z) ? c : e;
-  vec3 N = normalize(cross(dx, dy)); if(dot(N, P) > 0.) N = -N;
-  float z = -P.z, R = .85;
-  float rs = min(R/(z*uProj.y)*.5, .09);
-  float ang = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453)*6.2831853;
-  float ao = 0.;
-  for(int i = 0; i < 12; i++){
-    float f = (float(i) + .5)/12., an = ang + float(i)*2.39996;
-    vec2 off = vec2(cos(an)*uProj.y/uProj.x, sin(an)) * rs * sqrt(f);
-    vec3 v = vpos(vUV + off) - P; float vv = dot(v, v);
-    float w = 1. - smoothstep(R*R*.6, R*R*2.2, vv);
-    ao += max(dot(v, N) - .012 - .0015*z, 0.)/(vv + .02) * w;
+  float c = iz(vUV), z = 1./c;
+  if(z > 140.){ oCol = vec4(1.); return; }
+  vec2 e = uTexel, q = (vUV*2. - 1.)*uProj.xy;
+  float r = iz(vUV + vec2(e.x, 0.)) - c, l = c - iz(vUV - vec2(e.x, 0.)), u = iz(vUV + vec2(0., e.y)) - c, d = c - iz(vUV - vec2(0., e.y));
+  vec2 g = vec2(abs(r) < abs(l) ? r : l, abs(u) < abs(d) ? u : d)/(2.*e*uProj.xy);
+  vec3 N = normalize(vec3(-g, c - dot(g, q))), P = vec3(q, -1.)*z;
+  float R = .85, rs = min(R/(z*uProj.y)*.5, .09), bias = .012 + .0015*z;
+  float ang = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898,78.233)))*43758.5453)*6.2831853, ao = 0.;
+  for(int i = 0; i < 10; i++){
+    float f = (float(i) + .5)/10., an = ang + float(i)*2.39996;
+    vec2 uv = vUV + vec2(cos(an)*uProj.y/uProj.x, sin(an))*rs*sqrt(f);
+    vec3 v = vec3((uv*2. - 1.)*uProj.xy, -1.)/iz(uv) - P; float vv = dot(v, v);
+    ao += max(dot(v, N) - bias, 0.)/(vv + .02)*(1. - smoothstep(R*R*.6, R*R*2.2, vv));
   }
-  ao = clamp(1. - ao/12.*R*.95, 0., 1.);
-  ao = mix(ao, 1., smoothstep(55., 140., z));
-  oCol = vec4(vec3(ao), 1.);
+  ao = clamp(1. - ao/10.*R*.95, 0., 1.);
+  oCol = vec4(vec3(mix(ao, 1., smoothstep(55., 140., z))), 1.);
 }`;
-// 太陽光束：從太陽在螢幕上的位置往外做放射狀取樣，只累積天空（深度=1）的亮部
+// 太陽光束：從太陽在螢幕上的位置往外做放射狀取樣，只累積天空（深度＝1）的亮部
 const POST_RAYS_FS = `#version 300 es
 precision highp float; in vec2 vUV; out vec4 oCol;
 uniform sampler2D uTex0; uniform highp sampler2D uTex1; uniform vec4 uSunP; uniform float uThr;
@@ -111,86 +106,89 @@ void main(){
   for(int i = 0; i < 32; i++){
     uv += st;
     vec2 cu = clamp(uv, vec2(.001), vec2(.999));
-    float sky = step(.99999, textureLod(uTex1, cu, 0.).r);
-    vec3 c = max(texture(uTex0, cu).rgb - uThr, vec3(0.));
-    acc += min(c, vec3(6.))*sky*dec; dec *= .965;
+    acc += min(max(textureLod(uTex0, cu, 0.).rgb - uThr, vec3(0.)), vec3(6.))*step(.99999, textureLod(uTex1, cu, 0.).r)*dec; dec *= .965;
   }
   oCol = vec4(acc/32.*uSunP.z*exp(-L*1.6), 1.);
 }`;
+// 最後一道：邊緣平滑（FXAA，沿著邊緣往兩側搜尋端點，長而平緩的邊也能平滑）→ 遮蔽、光束、光暈 → 調色，直接畫到螢幕
 const POST_COMP_FS = `#version 300 es
 precision highp float; in vec2 vUV; out vec4 oCol;
 uniform sampler2D uTex0; uniform sampler2D uTex1; uniform sampler2D uTex2; uniform sampler2D uTex3; uniform vec4 uP; // exposure, motion, time, bloom
-uniform vec2 uCenter; uniform vec4 uFx; // ao 強度, 光束強度, ao 貼圖 texel x, y
+uniform vec2 uCenter, uTexel; uniform vec4 uFx; // ao 強度, 光束強度, ao 貼圖 texel x, y
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+float lq(vec2 uv){ float x = dot(textureLod(uTex0, uv, 0.).rgb, vec3(.2126,.7152,.0722))*uP.x; return sqrt(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14)); } // 近似顯示亮度
+#define L(o) lq(vUV + (o)*uTexel)
+vec2 edgeUV(){
+  float M = lq(vUV), N = L(vec2(0., 1.)), S = L(vec2(0., -1.)), E = L(vec2(1., 0.)), W = L(vec2(-1., 0.));
+  float mx = max(M, max(max(N, S), max(E, W))), mn = min(M, min(min(N, S), min(E, W))), rng = mx - mn;
+  if(rng < max(.032, mx*.115)) return vUV;
+  float NE = L(vec2(1., 1.)), NW = L(vec2(-1., 1.)), SE = L(vec2(1., -1.)), SW = L(vec2(-1., -1.));
+  float eh = abs(NW + SW - 2.*W) + 2.*abs(N + S - 2.*M) + abs(NE + SE - 2.*E), ev = abs(NW + NE - 2.*N) + 2.*abs(W + E - 2.*M) + abs(SW + SE - 2.*S);
+  bool hz = eh >= ev; float a = hz ? S : W, b = hz ? N : E, ga = abs(a - M), gb = abs(b - M), len = hz ? uTexel.y : uTexel.x;
+  float sg = gb >= ga ? 1. : -1., lm = .5*(M + (gb >= ga ? b : a)), g = max(ga, gb)*.25;
+  vec2 st = hz ? vec2(uTexel.x, 0.) : vec2(0., uTexel.y), p = vUV + (hz ? vec2(0., len*sg*.5) : vec2(len*sg*.5, 0.)), q1 = p, q2 = p; float e1 = 0., e2 = 0., k = 1.; bool d1 = false, d2 = false;
+  for(int i = 0; i < 7; i++){
+    if(!d1){ q1 -= st*k; e1 = lq(q1) - lm; d1 = abs(e1) >= g; }
+    if(!d2){ q2 += st*k; e2 = lq(q2) - lm; d2 = abs(e2) >= g; }
+    if(d1 && d2) break; k = i < 1 ? 1.5 : i < 4 ? 2. : 4.;
+  }
+  float t1 = hz ? vUV.x - q1.x : vUV.y - q1.y, t2 = hz ? q2.x - vUV.x : q2.y - vUV.y, o = 0.;
+  if(((t1 < t2 ? e1 : e2) < 0.) != (M < lm)) o = .5 - min(t1, t2)/(t1 + t2);
+  float sb = clamp(abs((2.*(N + S + E + W) + NE + NW + SE + SW)/12. - M)/rng, 0., 1.); sb = sb*sb*(3. - 2.*sb); o = max(o, sb*sb*.6)*sg*len; // 孤立的亮點與細線另外柔化
+  return vUV + (hz ? vec2(0., o) : vec2(o, 0.));
+}
 void main(){
-  vec3 c = texture(uTex0, vUV).rgb;
-  if(uP.y > .002){
-    vec2 d = (vUV - uCenter); float r2 = dot(d,d);
-    vec2 st = d * uP.y * smoothstep(.03, .5, r2) * .11;
+  vec3 c = textureLod(uTex0, edgeUV(), 0.).rgb;
+  vec2 d = vUV - uCenter; float r2 = dot(d,d);
+  if(uP.y > .002 && r2 > .16){
+    vec2 st = d * uP.y * smoothstep(.16, .5, r2) * .012; // 只在畫面最外緣留一點速度感
     float j = hash(gl_FragCoord.xy + uP.z)*.5;
-    vec3 acc = c; for(int i=1;i<6;i++){ acc += texture(uTex0, vUV - st*(float(i)+j)).rgb; } c = acc/6.;
+    vec3 acc = c; for(int i=1;i<6;i++){ acc += textureLod(uTex0, vUV - st*(float(i)+j), 0.).rgb; } c = acc/6.;
   }
   if(uFx.x > 0.){
     vec2 t = uFx.zw;
-    float ao = texture(uTex2, vUV).r*.4 + (texture(uTex2, vUV + vec2(t.x, t.y)).r + texture(uTex2, vUV + vec2(-t.x, t.y)).r + texture(uTex2, vUV + vec2(t.x, -t.y)).r + texture(uTex2, vUV - t).r)*.15;
+    float ao = (texture(uTex2, vUV + t).r + texture(uTex2, vUV + vec2(-t.x, t.y)).r + texture(uTex2, vUV + vec2(t.x, -t.y)).r + texture(uTex2, vUV - t).r)*.25;
     c *= mix(1., ao, uFx.x);
   }
   if(uFx.y > 0.){ vec2 t = uFx.zw*2.; c += (texture(uTex3, vUV).rgb*.5 + (texture(uTex3, vUV + t).rgb + texture(uTex3, vUV - t).rgb)*.25) * uFx.y; }
   c += texture(uTex1, vUV).rgb * uP.w;
   c *= uP.x;
-  vec2 q = vUV - .5; float vig = 1. - dot(q,q)*.62; c *= vig*vig;
+  vec2 q = vUV - .5; c *= 1. - dot(q,q)*.34;
+  // 通道間先混一點亮度，高彩度的顏色在曲線肩部才不會變成螢光色
+  c = mix(c, vec3(dot(c, vec3(.2126,.7152,.0722))), .07);
   c = aces(c);
-  // 調色：中間調對比、暗部偏冷、亮部偏暖，增加層次
+  // 調色：只對亮度做 S 曲線（不增加彩度），暗部略冷、亮部略暖
   float l = dot(c, vec3(.2126,.7152,.0722));
-  c = mix(vec3(l), c, 1.1);
-  c = mix(c, c*c*(3.-2.*c), .26);
-  c *= mix(vec3(.96, .99, 1.05), vec3(1.035, 1., .955), smoothstep(.08, .7, l));
+  c *= mix(l, l*l*(3.-2.*l), .2)/max(l, 1e-4);
+  c *= mix(vec3(.97, .995, 1.045), vec3(1.02, 1., .975), smoothstep(.08, .7, l));
   c = clamp(c, 0., 1.);
   c = pow(c, vec3(1./2.2));
   c += (hash(gl_FragCoord.xy*.7 + uP.z*3.1) - .5)*.012;
-  oCol = vec4(c, dot(c, vec3(.299,.587,.114)));
-}`;
-const POST_FXAA_FS = `#version 300 es
-precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; uniform vec2 uTexel;
-void main(){
-  vec4 cM = texture(uTex0, vUV);
-  float lM = cM.a, lN = texture(uTex0, vUV + vec2(0., uTexel.y)).a, lS = texture(uTex0, vUV - vec2(0., uTexel.y)).a, lE = texture(uTex0, vUV + vec2(uTexel.x, 0.)).a, lW = texture(uTex0, vUV - vec2(uTexel.x, 0.)).a;
-  float mn = min(lM, min(min(lN,lS), min(lE,lW))), mx = max(lM, max(max(lN,lS), max(lE,lW))), rng = mx - mn;
-  if(rng < max(.035, mx*.11)){ oCol = vec4(cM.rgb, 1.); return; }
-  float lNW = texture(uTex0, vUV + uTexel*vec2(-1.,1.)).a, lNE = texture(uTex0, vUV + uTexel*vec2(1.,1.)).a, lSW = texture(uTex0, vUV + uTexel*vec2(-1.,-1.)).a, lSE = texture(uTex0, vUV + uTexel*vec2(1.,-1.)).a;
-  vec2 dir = vec2(-((lNW+lNE)-(lSW+lSE)), ((lNW+lSW)-(lNE+lSE)));
-  float red = max((lNW+lNE+lSW+lSE)*.03125, .0078125);
-  float rc = 1./(min(abs(dir.x), abs(dir.y)) + red);
-  dir = clamp(dir*rc, -8., 8.)*uTexel;
-  vec3 a = .5*(texture(uTex0, vUV + dir*(1./3.-.5)).rgb + texture(uTex0, vUV + dir*(2./3.-.5)).rgb);
-  vec3 b = a*.5 + .25*(texture(uTex0, vUV + dir*-.5).rgb + texture(uTex0, vUV + dir*.5).rgb);
-  float lb = dot(b, vec3(.299,.587,.114));
-  oCol = vec4((lb < mn || lb > mx) ? a : b, 1.);
+  oCol = vec4(c, 1.);
 }`;
 
+// 啟動時一次送出全部著色器，編譯最久的排前面；主執行緒同時去畫貼圖、建網格
+function startPrograms() {
+  mkProg('car', CAR_VS, CAR_FS(0)); mkProg('carkit', CAR_VS, CAR_FS(1)); mkProg('carglass', CAR_VS, CAR_FS(2)); mkProg('terrain', TERRAIN_VS, TERRAIN_FS); mkProg('static', STATIC_VS, STATIC_FS); mkProg('road', ROAD_VS, ROAD_FS);
+  mkProg('sea', SEA_VS, SEA_FS); mkProg('sky', SKY_VS, SKY_FS); mkProg('veg', VEG_VS(''), VEG_FS('')); mkProg('bill', BILL_VS, BILL_FS); mkProg('pcomp', FSQ_VS, POST_COMP_FS);
+  mkProg('pao', FSQ_VS, POST_AO_FS); mkProg('prays', FSQ_VS, POST_RAYS_FS); mkProg('skylut', FSQ_VS, SKYLUT_FS); mkProg('decal', DECAL_VS, DECAL_FS); mkProg('fx', FX_VS, FX_FS); mkProg('skid', SKID_VS, SKID_FS);
+  mkProg('pdown', FSQ_VS, POST_DOWN_FS); mkProg('pup', FSQ_VS, POST_UP_FS); mkProg('sh_static', STATIC_SH_VS, DEPTH_FS); mkProg('sh_car', CAR_SH_VS, DEPTH_FS);
+  mkProg('veg_sh', VEG_VS('#define SHADOW\n'), VEG_FS('#define SHADOW\n')); mkProg('veg_bake', VEG_VS('#define BAKE\n'), VEG_FS('#define BAKE\n'));
+}
 function initRender() {
   REN.ubo = gl.createBuffer();
   gl.bindBuffer(gl.UNIFORM_BUFFER, REN.ubo);
   gl.bufferData(gl.UNIFORM_BUFFER, REN.uboData.byteLength, gl.DYNAMIC_DRAW);
   gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, REN.ubo);
-  mkProg('terrain', TERRAIN_VS, TERRAIN_FS);
-  mkProg('road', ROAD_VS, ROAD_FS);
-  mkProg('decal', DECAL_VS, DECAL_FS);
-  mkProg('static', STATIC_VS, STATIC_FS);
-  mkProg('sh_static', STATIC_SH_VS, DEPTH_FS);
-  mkProg('pdown', FSQ_VS, POST_DOWN_FS);
-  mkProg('pup', FSQ_VS, POST_UP_FS);
-  mkProg('pcomp', FSQ_VS, POST_COMP_FS);
-  mkProg('pao', FSQ_VS, POST_AO_FS);
-  mkProg('prays', FSQ_VS, POST_RAYS_FS);
-  mkProg('pfxaa', FSQ_VS, POST_FXAA_FS);
+  initSea();
 }
 function setQuality(key) {
   REN.qkey = key; REN.q = QUALITY[key];
   for (let i = 0; i < 2; i++) { if (REN.sh[i]) { gl.deleteFramebuffer(REN.sh[i].fb); gl.deleteTexture(REN.sh[i].tex); } }
   REN.sh[0] = mkShadowMap(REN.q.sh0);
   REN.sh[1] = mkShadowMap(REN.q.sh1 || 16);
+  if (CAPS.aniso && TEX.ground) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, TEX.ground); gl.texParameterf(gl.TEXTURE_2D_ARRAY, CAPS.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(CAPS.maxAniso, REN.q.aniso)); }
   REN.w = 0; // 強制重建 FBO
 }
 function resizeRender(canvas) {
@@ -201,7 +199,7 @@ function resizeRender(canvas) {
   const maxPix = 2560 * 1440; if (w * h > maxPix) { const k = Math.sqrt(maxPix / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
   if (w === REN.w && h === REN.h) return;
   REN.w = w; REN.h = h; canvas.width = w; canvas.height = h;
-  delFBO(REN.scene); delFBO(REN.msaa); delFBO(REN.ldr); delFBO(REN.ao); delFBO(REN.rays); REN.bloom.forEach(delFBO); REN.bloom = []; REN.ao = REN.rays = null;
+  delFBO(REN.scene); delFBO(REN.msaa); delFBO(REN.ao); delFBO(REN.rays); REN.bloom.forEach(delFBO); REN.bloom = []; REN.ao = REN.rays = null;
   const wantDT = REN.q.ao || REN.q.rays;
   REN.scene = mkFBO(w, h, { hdr: true, depth: true, depthTex: wantDT });
   if (wantDT && !REN.scene.ok) { delFBO(REN.scene); REN.scene = mkFBO(w, h, { hdr: true, depth: true }); }
@@ -210,10 +208,9 @@ function resizeRender(canvas) {
     if (REN.q.rays) REN.rays = mkFBO(Math.max(64, w >> 2), Math.max(36, h >> 2), { hdr: true });
   }
   REN.msaa = null;
-  if (REN.q.msaa) { const m = mkMSAAFBO(w, h, Math.min(REN.q.msaa, gl.getParameter(gl.MAX_SAMPLES))); if (m.ok) REN.msaa = m; else delFBO(m); }
-  REN.ldr = mkFBO(w, h, { hdr: false });
-  let bw = w >> 1, bh = h >> 1;
-  for (let i = 0; REN.q.bloom !== false && i < 5 && bw > 8 && bh > 8; i++) { REN.bloom.push(mkFBO(bw, bh, { hdr: true })); bw >>= 1; bh >>= 1; }
+  if (REN.q.msaa && !REN.noMsaa) { const m = mkMSAAFBO(w, h, Math.min(REN.q.msaa, gl.getParameter(gl.MAX_SAMPLES))); if (m.ok) REN.msaa = m; else delFBO(m); }
+  let bw = w >> 2, bh = h >> 2; // 光暈從 1/4 解析度開始
+  for (let i = 0; REN.q.bloom !== false && i < 4 && bw > 8 && bh > 8; i++) { REN.bloom.push(mkFBO(bw, bh, { hdr: true })); bw >>= 1; bh >>= 1; }
 }
 
 function updateCamera(aspect) {
@@ -288,9 +285,8 @@ function drawTerrainAndRoad() {
   P = useProg(PROGS.terrain);
   bindTex(0, TEX.ground, gl.TEXTURE_2D_ARRAY);
   const W = ROUTE.water;
-  gl.uniform4f(P.u('uSea'), ROUTE.sea, W ? 1 : 0, W ? W.beach : 0, 0);
-  if (W) { gl.uniform4fv(P.u('uWater'), W.deep); gl.uniform4fv(P.u('uWater2'), W.shallow); }
-  gl.uniform3fv(P.u('uSoil'), ROUTE.soil); gl.uniform4f(P.u('uStyle'), 0, ROUTE.ponds ? 1 : 0, ROUTE.ponds || 0, 0);
+  gl.uniform4f(P.u('uSea'), ROUTE.sea, W ? 1 : 0, 0, 0);
+  gl.uniform3fv(P.u('uSoil'), ROUTE.soil); gl.uniform4f(P.u('uStyle'), ROUTE.dry, 0, ROUTE.ponds, ROUTE.limestone);
   gl.disable(gl.CULL_FACE);
   for (const c of ROAD.chunks) {
     if (!sphereInFrustum(pl, c.cx, c.cy, c.cz, c.r)) continue;
@@ -306,9 +302,7 @@ function drawTerrainAndRoad() {
     gl.bindVertexArray(c.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.b);
     gl.drawElements(gl.TRIANGLES, ib.n, gl.UNSIGNED_SHORT, 0);
   }
-  gl.uniform4f(P.u('uSea'), ROUTE.sea, W ? 1 : 0, 0, 1);
-  gl.bindVertexArray(TERRAIN.coarse.vao);
-  gl.drawElements(gl.TRIANGLES, TERRAIN.coarse.count, TERRAIN.coarse.itype, 0);
+  for (const m of [TERRAIN.mid, TERRAIN.far]) { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); }
 }
 function drawDecals() {
   if (!ROAD.decals) return;
@@ -351,12 +345,13 @@ function renderFrame(dt) {
   const target = REN.msaa || REN.scene;
   gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
   gl.viewport(0, 0, REN.w, REN.h);
-  gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.clearColor(0, 0, 0, 1); gl.clear(REN.msaa || REN.touch ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT); // 整個畫面一定會被天空、海、地面蓋滿；桌機的一般畫布不清顏色比較快
   uploadUBO(CAM.vp);
   gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
   for (const fn of SCENE.opaque) fn(0);
   drawTerrainAndRoad();
   for (const fn of SCENE.opaque) fn(1);
+  drawSea();
   gl.disable(gl.CULL_FACE);
   drawSky(CAM);
   gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
@@ -371,7 +366,8 @@ function renderFrame(dt) {
   if (REN.msaa) {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, REN.msaa.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, REN.scene.fb);
     gl.blitFramebuffer(0, 0, REN.w, REN.h, 0, 0, REN.w, REN.h, gl.COLOR_BUFFER_BIT | (REN.scene.dtex ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
-  }
+    if (REN.touch) gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+  } else if (REN.touch && !REN.scene.dtex) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]); // 行動版顯示晶片不必把深度寫回記憶體
   // ── 後製
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   const cockpit = SCENE.cockpit.length && REN.cockpitOn;
@@ -380,7 +376,7 @@ function renderFrame(dt) {
   if (REN.ao && !cockpit) {
     let P = useProg(PROGS.pao);
     gl.bindFramebuffer(gl.FRAMEBUFFER, REN.ao.fb); gl.viewport(0, 0, REN.ao.w, REN.ao.h);
-    bindTex(1, REN.scene.dtex); gl.uniform4f(P.u('uProj'), CAM.tanX, CAM.tanY, CAM.near, CAM.far); gl.uniform2f(P.u('uTexel'), 1 / REN.ao.w, 1 / REN.ao.h);
+    bindTex(1, REN.scene.dtex); gl.uniform4f(P.u('uProj'), CAM.tanX, CAM.tanY, 1 / CAM.near, 1 / CAM.far); gl.uniform2f(P.u('uTexel'), 1 / REN.ao.w, 1 / REN.ao.h);
     drawFSQ(); aoK = 0.75;
   }
   // 太陽光束
@@ -417,16 +413,12 @@ function renderFrame(dt) {
   }
   gl.disable(gl.BLEND);
   P = useProg(PROGS.pcomp);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, REN.ldr.fb); gl.viewport(0, 0, REN.w, REN.h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, REN.w, REN.h);
   bindTex(0, REN.scene.tex); bindTex(1, REN.bloom.length ? REN.bloom[0].tex : REN.scene.tex);
   bindTex(2, aoK ? REN.ao.tex : REN.scene.tex); bindTex(3, raysK ? REN.rays.tex : REN.scene.tex);
   gl.uniform4f(P.u('uP'), SKY.tod.exposure, REN.motion, CAM.time % 100, REN.bloom.length ? 0.2 / REN.bloom.length : 0);
-  gl.uniform2f(P.u('uCenter'), 0.5, 0.52);
+  gl.uniform2f(P.u('uCenter'), 0.5, 0.52); gl.uniform2f(P.u('uTexel'), 1 / REN.w, 1 / REN.h);
   gl.uniform4f(P.u('uFx'), aoK, raysK, REN.ao ? 1 / REN.ao.w : REN.rays ? 0.5 / REN.rays.w : 0, REN.ao ? 1 / REN.ao.h : REN.rays ? 0.5 / REN.rays.h : 0);
   drawFSQ();
-  for (let u = 1; u <= 3; u++) bindTex(u, null); // 解除綁定，避免下一幀與場景 FBO 形成回饋迴圈
-  P = useProg(PROGS.pfxaa);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, REN.w, REN.h);
-  bindTex(0, REN.ldr.tex); gl.uniform2f(P.u('uTexel'), 1 / REN.w, 1 / REN.h);
-  drawFSQ();
+  for (let u = 0; u <= 3; u++) bindTex(u, null); // 解除綁定，避免下一幀與場景 FBO 形成回饋迴圈
 }

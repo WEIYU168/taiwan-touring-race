@@ -53,37 +53,37 @@ vec3 fogColor(vec3 dir){
   vec3 c = skyAt(hd) * uFogCol.rgb; float l = dot(c, vec3(.3,.5,.2));
   return mix(c, vec3(l*1.08 + .02)*vec3(.97,1.,1.03), uFogCol.w);
 }
+// 場景畫布用 R11G11B10F（每點 4 位元組，比 RGBA16F 省一半記憶體頻寬）；寫入前加上和它的階距一樣小的抖動，平滑的天空與霧才不會出現色階
+vec3 dith(vec3 c){ return c*(1. + (fract(52.9829189*fract(dot(gl_FragCoord.xy, vec2(.06711056,.00583715)))) - .5)*vec3(.0156,.0156,.0312)); }
 vec3 fogged(vec3 col, vec3 wp){
   vec3 v = wp - uCam.xyz; float d = length(v); vec3 dir = v/max(d,1e-3);
   float k = uFog.y; float t = k*dir.y*d;
   float integ = abs(t) > 1e-3 ? (1.-exp(-t))/t : 1.0 - 0.5*t;
   float od = uFog.x * exp(min(-k*(uCam.y-uFog.z), 3.0)) * d * integ + uFog.w * d;
   float f = 1.0 - exp(-od);
-  return mix(col, fogColor(dir), f);
+  return dith(mix(col, fogColor(dir), f));
 }
+// 陰影取樣一律用 textureLod：不需要微分，編譯器才能真的跳過不走的分支（texture() 會被提到分支外，每次都全部取樣）
 float pcf9(sampler2DShadow s, vec3 c, float ts){
   float r = 0.;
-  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) r += texture(s, vec3(c.xy + vec2(float(x),float(y))*ts*1.1, c.z));
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) r += textureLod(s, vec3(c.xy + vec2(float(x),float(y))*ts*1.1, c.z), 0.);
   return r/9.;
 }
 float pcf4(sampler2DShadow s, vec3 c, float ts){
-  float r = texture(s, vec3(c.xy + vec2(-.5,-.5)*ts, c.z)) + texture(s, vec3(c.xy + vec2(.5,-.5)*ts, c.z))
-          + texture(s, vec3(c.xy + vec2(-.5,.5)*ts, c.z)) + texture(s, vec3(c.xy + vec2(.5,.5)*ts, c.z));
+  float r = textureLod(s, vec3(c.xy + vec2(-.5,-.5)*ts, c.z), 0.) + textureLod(s, vec3(c.xy + vec2(.5,-.5)*ts, c.z), 0.)
+          + textureLod(s, vec3(c.xy + vec2(-.5,.5)*ts, c.z), 0.) + textureLod(s, vec3(c.xy + vec2(.5,.5)*ts, c.z), 0.);
   return r*.25;
 }
 float shadowAt(vec3 wp, vec3 n){
   if(uSun.w < .5) return 1.;
-  vec3 q0 = (uShadowM0 * vec4(wp + n*0.05, 1.)).xyz;
-  vec2 e0 = min(q0.xy, 1.-q0.xy);
-  float in0 = smoothstep(0.0, 0.06, min(e0.x, e0.y));
-  float s = 1.;
-  float s1 = 1.;
-  vec3 q1 = (uShadowM1 * vec4(wp + n*0.35, 1.)).xyz;
-  vec2 e1 = min(q1.xy, 1.-q1.xy);
-  float in1 = smoothstep(0.0, 0.08, min(e1.x, e1.y));
-  if(in1 > 0. && q1.z < 1. && q1.z > 0.) s1 = mix(1., pcf4(uSh1, vec3(q1.xy, q1.z - 0.0012), uShadowP.y), in1);
-  if(in0 > 0. && q0.z < 1. && q0.z > 0.) s = mix(s1, pcf9(uSh0, vec3(q0.xy, q0.z - 0.0005), uShadowP.x), in0);
-  else s = s1;
+  vec3 q0 = (uShadowM0 * vec4(wp + n*0.05, 1.)).xyz; vec2 e0 = min(q0.xy, 1.-q0.xy);
+  float in0 = q0.z < 1. && q0.z > 0. ? smoothstep(0.0, 0.06, min(e0.x, e0.y)) : 0., s = 1.;
+  if(in0 < 1.){ // 近景陰影範圍之外才查遠景那一張
+    vec3 q1 = (uShadowM1 * vec4(wp + n*0.35, 1.)).xyz; vec2 e1 = min(q1.xy, 1.-q1.xy);
+    float in1 = q1.z < 1. && q1.z > 0. ? smoothstep(0.0, 0.08, min(e1.x, e1.y)) : 0.;
+    if(in1 > 0.) s = mix(1., pcf4(uSh1, vec3(q1.xy, q1.z - 0.0012), uShadowP.y), in1);
+  }
+  if(in0 > 0.) s = mix(s, pcf9(uSh0, vec3(q0.xy, q0.z - 0.0005), uShadowP.x), in0);
   return s;
 }
 vec3 ambientL(vec3 n){
@@ -97,38 +97,43 @@ vec3 ambientL(vec3 n){
 }
 // 鏡面遮蔽：陰影中的反射減弱
 float specOcc(float sh, float ndv){ return mix(0.5, 1.0, sh) * (0.6 + 0.4*ndv); }
+// 菲涅耳五次方（先夾範圍：點積略大於 1 時 pow 會變成 NaN，畫面出現黑點）
+float fres5(float c){ c = 1. - clamp(c, 0., 1.); float q = c*c; return q*q*c; }
 float ggx(float ndh, float rough){ float a = rough*rough; float a2 = a*a; float d = ndh*ndh*(a2-1.)+1.; return a2/(3.14159*d*d); }
 `;
 
 const PROGS = {};
+// 著色器先全部送出編譯與連結（瀏覽器會在背景平行處理），第一次使用時才檢查結果；逐一等待會讓開機多花好幾秒
 function mkProg(name, vs, fs) {
-  const comp = (type, src) => {
-    const s = gl.createShader(type);
-    gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(s);
-      const lines = src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n');
-      console.error('SHADER ERROR [' + name + ']\n' + log + '\n' + lines.slice(0, 6000));
-      throw new Error('shader ' + name + ': ' + log);
-    }
-    return s;
-  };
   const p = gl.createProgram();
-  gl.attachShader(p, comp(gl.VERTEX_SHADER, vs));
-  gl.attachShader(p, comp(gl.FRAGMENT_SHADER, fs));
+  const sh = [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]].map(([type, src]) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return [s, src];
+  });
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { console.error('LINK ERROR [' + name + '] ' + gl.getProgramInfoLog(p)); throw new Error('link ' + name); }
+  const P = { p, name, locs: {}, sh };
+  P.u = n => (n in P.locs) ? P.locs[n] : (P.locs[n] = gl.getUniformLocation(p, n));
+  return PROGS[name] = P;
+}
+function checkProg(P) {
+  const { p, name, sh } = P; P.sh = null;
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    let log = gl.getProgramInfoLog(p) || '';
+    for (const [s, src] of sh) if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { log = gl.getShaderInfoLog(s) || log; console.error('SHADER ERROR [' + name + ']\n' + log + '\n' + src.split('\n').map((l, i) => (i + 1) + ': ' + l).join('\n').slice(0, 6000)); }
+    throw new Error('shader ' + name + ': ' + log);
+  }
+  for (const [s] of sh) gl.deleteShader(s);
   const bi = gl.getUniformBlockIndex(p, 'Frame');
   if (bi !== gl.INVALID_INDEX && bi !== -1) gl.uniformBlockBinding(p, bi, 0);
-  const P = { p, name, locs: {} };
-  P.u = n => (n in P.locs) ? P.locs[n] : (P.locs[n] = gl.getUniformLocation(p, n));
   gl.useProgram(p);
   const fixed = { uNoise: TEXU.noise, uSkyLUT: TEXU.sky, uSh0: TEXU.sh0, uSh1: TEXU.sh1, uTex0: 0, uTex1: 1, uTex2: 2, uTex3: 3 };
   for (const k in fixed) { const l = P.u(k); if (l) gl.uniform1i(l, fixed[k]); }
-  PROGS[name] = P;
-  return P;
 }
-function useProg(P) { gl.useProgram(P.p); return P; }
+// 等剩下的著色器編完（不卡住畫面，載入條仍會動）
+async function progsReady() {
+  const ex = gl.getExtension('KHR_parallel_shader_compile');
+  for (const k in PROGS) { const P = PROGS[k]; while (ex && P.sh && !gl.getProgramParameter(P.p, ex.COMPLETION_STATUS_KHR)) await new Promise(r => setTimeout(r, 12)); if (P.sh) checkProg(P); }
+}
+function useProg(P) { if (P.sh) checkProg(P); gl.useProgram(P.p); return P; }
 
 // generic VAO: attribs = [{loc,data,size,type?,norm?,div?,int?}], idx
 function mkVAO(attribs, idx, dyn) {
@@ -204,6 +209,7 @@ class MB {
   }
   // axis-aligned box centred at (cx,cy,cz) with half sizes; uvm = metres per uv unit (0 → 0..1 per face)
   box(cx, cy, cz, hx, hy, hz, uvm = 0, faces = 63) {
+    if (this.lo && (hx < 0.0085) + (hy < 0.0085) + (hz < 0.0085) > 1) return; // 簡化版不畫細鐵條
     const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
     const U = (w) => uvm ? w / uvm : 1;
     if (faces & 1) this.q4([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 0, 0, U(hz * 2), U(hy * 2)); // +X
@@ -215,6 +221,7 @@ class MB {
   }
   // cylinder / cone along Y from y0 to y1
   cyl(cx, y0, cz, r0, r1, h, seg = 10, capTop = true, capBot = false, vScale = 1) {
+    if (this.lo) seg = Math.max(4, Math.ceil(seg * 0.5));
     const base = this.nv; const sl = (r0 - r1) / h;
     for (let i = 0; i <= seg; i++) {
       const a = i / seg * TAU, c = Math.cos(a), s = Math.sin(a);
@@ -240,6 +247,7 @@ class MB {
     for (let j = 0; j < np - 1; j++) for (let i = 0; i < seg; i++) { const a = base + j * (seg + 1) + i; this.quad(a, a + seg + 1, a + seg + 2, a + 1); }
   }
   ellipsoid(cx, cy, cz, rx, ry, rz, seg = 14, rings = 9) {
+    if (this.lo) { if (Math.max(rx, ry, rz) < 0.045) return; seg = Math.max(5, Math.round(seg * 0.5)); rings = Math.max(3, Math.round(rings * 0.5)); }
     const base = this.nv;
     for (let j = 0; j <= rings; j++) {
       const ph = -PI / 2 + j / rings * PI, cp = Math.cos(ph), sp = Math.sin(ph);
@@ -325,10 +333,11 @@ function texArray(layers, w, h, o = {}) {
 }
 function bindTex(unit, tex, target) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target || gl.TEXTURE_2D, tex); }
 
-function mkColorTex(w, h, hdr, linear = true) {
+function mkColorTex(w, h, hdr, linear = true, alpha = false) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  if (hdr && CAPS.halfRT) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  if (hdr && CAPS.floatRT && !alpha) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, w, h, 0, gl.RGB, gl.HALF_FLOAT, null);
+  else if (hdr && CAPS.halfRT) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
   else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
@@ -339,7 +348,7 @@ function mkColorTex(w, h, hdr, linear = true) {
 function mkFBO(w, h, o = {}) {
   const f = { w, h, fb: gl.createFramebuffer(), tex: null, depth: null };
   gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
-  f.tex = mkColorTex(w, h, o.hdr !== false);
+  f.tex = mkColorTex(w, h, o.hdr !== false, true, !!o.a);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex, 0);
   if (o.depthTex) { // 可取樣的深度貼圖（SSAO、光束遮罩用）
     f.dtex = gl.createTexture();
@@ -358,17 +367,18 @@ function mkFBO(w, h, o = {}) {
   return f;
 }
 function mkMSAAFBO(w, h, samples) {
-  const f = { w, h, fb: gl.createFramebuffer() };
+  const f = { w, h, fb: gl.createFramebuffer() }, fmt = CAPS.floatRT ? gl.R11F_G11F_B10F : CAPS.halfRT ? gl.RGBA16F : gl.RGBA8, av = [...(gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES) || [])].filter(n => n <= samples);
+  samples = av.length ? Math.max(...av) : 0;
   gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
   f.color = gl.createRenderbuffer();
   gl.bindRenderbuffer(gl.RENDERBUFFER, f.color);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, CAPS.halfRT ? gl.RGBA16F : gl.RGBA8, w, h);
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt, w, h);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, f.color);
   f.depth = gl.createRenderbuffer();
   gl.bindRenderbuffer(gl.RENDERBUFFER, f.depth);
   gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, f.depth);
-  f.ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  f.ok = samples > 1 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return f;
 }

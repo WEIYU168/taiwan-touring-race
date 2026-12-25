@@ -11,7 +11,7 @@ const $ = id => document.getElementById(id);
 
 function mkCar(i, ai) { return { idx: i, ai, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, heave: 0, s: 0, d: 0, v: 0, vx: 0, vz: 0, r: 0, steer: 0, spin: 0, liv: LIVERIES[i % 8], skill: 1, off: 0, offT: 0, gear: 1, rpm: 1000, brakeLight: 0, finished: false, ftime: 0, slip: 0, ax: 0, ay: 0, vcap: 99, react: 0, name: '', dmg: 0, dents: null, hitCD: 0, broken: false, brokenT: 0 }; }
 function placeOnTrack(c, s, d) {
-  const t = trackAt(s, {}); c.s = s; c.d = d; c.x = t.x + t.nx * d; c.z = t.z + t.nz * d; c.y = t.y - t.bank * d; c.yaw = t.th; c.v = 0; c.vx = 0; c.vz = 0; c.r = 0; c.pitch = Math.atan(t.grade); c.roll = 0; c.steer = 0; c.gear = 1; c.finished = false;
+  const t = trackAt(s, {}); c.s = s; c.d = d; c.x = t.x + t.nx * d; c.z = t.z + t.nz * d; c.y = t.y - t.bank * d; c.yaw = t.th; c.v = 0; c.vx = 0; c.vz = 0; c.r = 0; c.pitch = Math.atan(t.grade); c.roll = 0; c.steer = 0; c.gear = 1; c.finished = false; driftReset(c);
 }
 // 手機／平板比賽中不讓螢幕自動變暗休眠（Screen Wake Lock；不支援的瀏覽器會直接略過）
 let _wakeLock = null;
@@ -50,17 +50,49 @@ function startSession(mode) {
   }
   const p = GAME.player;
   if (mode === 'cruise') { p.ai = true; p.skill = 0.6; p.vcap = 24; p.off = -2.0; GAME.state = 'racing'; GAME.camMode = 1; }
-  else if (mode === 'attract') { p.ai = true; p.skill = 0.62; p.vcap = 22; placeOnTrack(p, ROUTE.attractS, -1.5); GAME.state = 'menu'; GAME.camMode = 4; }
+  else if (mode === 'attract') { p.ai = true; p.skill = 0.62; p.vcap = 17; p.lane = -2.4; placeOnTrack(p, ROUTE.attractS, p.lane); p.v = 14; GAME.state = 'menu'; GAME.camMode = 4; } // 選單背景：靠右車道慢慢開
   else { GAME.state = 'count'; GAME.count = 4.2; GAME.camMode = 0; }
   GAME.show = null; document.body.classList.remove('showroom'); if (typeof hideCarCard === 'function') hideCarCard(true);
-  GAME.camYaw = 0; GAME.camPitch = 0; GAME.camDist = 1; GAME.camS = null; GAME.lastBeep = 9; GAME.split = 0; if (typeof fxClear === 'function') fxClear(); if (typeof resetHazards === 'function') resetHazards();
+  GAME.camYaw = mode === 'attract' ? -0.75 : 0; CS.sway = 2.79; GAME.camPitch = 0; GAME.camDist = 1; GAME.camS = null; GAME.lastBeep = 9; GAME.split = 0; if (typeof fxClear === 'function') fxClear(); if (typeof resetHazards === 'function') resetHazards();
   REN.forceFar = true;
   if (REN.touch) keepAwake(GAME.state === 'count' || GAME.state === 'racing'); // 比賽中螢幕不休眠；回選單／環景展示就放開
 }
 
 // ── 玩家車輛動力學（單軌模型 + 魔術公式輪胎）
 const pac = a => Math.sin(1.55 * Math.atan(9.2 * a));
-const _pp = {}, _pt = {};
+const _pp = {}, _pt = {}, _dkt = {};
+// ── 甩尾過彎
+// 想法：行車路線仍由方向盤決定（跟沒甩尾時一樣好控制），車身另外帶一個「側滑角」。
+// 側滑角由臨界阻尼彈簧帶動，入彎滑出、彎中維持、出彎收正、左右連續彎換邊，都是一條平滑曲線，不會突然甩出或彈回。
+//   c.drift 甩尾強度 0–1（進入快、退出慢）  c.dd 方向（1 左彎、−1 右彎）  c.dg 目標側滑角（弧度，左彎為負）
+//   c.dgv 側滑角變化率  c.dw 甩尾控制接手的比例 0–1（0 時完全是輪胎物理）
+const DRIFT = { spring: 5.2, hold: 3.8, yaw: 11, path: 1.2, keep: 0.38 };
+// 前方約 20 m 內、與 dir 同方向的彎度（1／半徑）；直線上打方向盤閃車不會觸發甩尾
+function cornerAhead(s, dir) { let k = 0; for (let a = 0; a <= 20; a += 10) k = Math.max(k, trackAt(s + a, _dkt).k * dir); return k; }
+function driftReset(c) { c.drift = 0; c.dw = 0; c.dg = 0; c.dgv = 0; c.dd = 0; c.dl = 0; c.ds = 0; c.sv = undefined; }
+function driftStep(c, dt, ok, sp, beta, sr, thr, brk, hb, stab) {
+  const as = Math.abs(sr), nd = as > 0.08 ? Math.sign(sr) : 0, on = c.drift > 0.2;
+  const kn = nd ? cornerAhead(c.s, nd) : 0, hand = ok && hb > 0.5 ? smooth(7, 12, sp) * smooth(0.1, 0.35, as) : 0;
+  if (nd && nd !== c.dd && ((c.drift || 0) < 0.15 || kn > 0.004 || hand > 0.2)) c.dd = nd; // 連續彎換邊
+  // 方向盤用量先平滑過（按下快、放開慢），鍵盤一下一下點也能維持同一個甩尾，不會一抽一抽
+  const same = nd === c.dd, kt = same ? kn : nd ? 0 : cornerAhead(c.s, c.dd || 1), along = same ? as : 0;
+  c.ds = (c.ds || 0) + (along - (c.ds || 0)) * Math.min(1, dt * (along > (c.ds || 0) ? 9 : nd ? 7 : 2.4));
+  // 彎度夠、車速夠、方向盤打得夠多才甩；已經在甩的時候門檻放低，彎中小幅修方向不會中斷
+  const corner = ok ? smooth(0.0042, 0.0105, kt) * smooth(on ? 9 : 12, on ? 14 : 19, sp) * smooth(on ? 0.14 : 0.34, on ? 0.42 : 0.7, c.ds) * (1 - 0.6 * smooth(0.35, 0.95, brk)) : 0;
+  const want = Math.max(corner, hand);
+  c.drift = (c.drift || 0) + clamp(want - (c.drift || 0), -(ok ? 1.5 : 3) * dt, 3.4 * dt);
+  // 接手與交還：真的開始甩才接手；側滑角收到接近 0 才交還給輪胎物理（中途離開柏油也是慢慢收，不會突然彈回）
+  // 不是在甩尾、車尾卻滑出去（直線上油門太重、擦到護欄）也由這裡接手，目標角是 0，平順地收正，不會轉圈
+  if (c.drift > 0.03 || (GAME.aid && sp > 9 && Math.abs(beta) > 0.13)) c.dl = 1; else if (c.drift < 0.004 && Math.abs(c.dg) < 0.02 && Math.abs(c.dgv) < 0.12) c.dl = 0;
+  if (!c.dl) { const b0 = clamp(beta, -0.5, 0.5); c.dgv = clamp((b0 - c.dg) / dt, -1.2, 1.2) * 0.5 + c.dgv * 0.5; c.dg = b0; c.dw = Math.max(0, (c.dw || 0) - 5 * dt); return c.dw; }
+  // 目標角：彎越急、油門越深、方向盤打越多就越大，約 6°–20°；手煞車再加約 8°
+  const amp = (0.11 + 0.19 * smooth(0.006, 0.021, kt) + 0.05 * thr + 0.14 * hand) * (0.62 + 0.38 * smooth(0.3, 1, c.ds)) * (GAME.aid ? 1 : 1.2) / Math.sqrt(stab);
+  const tg = nd && !same ? 0 : -(c.dd || 0) * amp * c.drift, w = DRIFT.spring;
+  c.dgv += (w * w * (tg - c.dg) - 2 * w * c.dgv) * dt; c.dg += c.dgv * dt;
+  const wt = clamp(Math.max(c.drift * 2.4, Math.abs(c.dg) / 0.05), 0, 1) * smooth(6, 10.5, sp);
+  c.dw = (c.dw || 0) + clamp(wt - (c.dw || 0), -5 * dt, 7 * dt);
+  return c.dw;
+}
 function engineTorque(rpm) { const x = rpm / 7400; return 430 * (0.55 + 1.5 * x - 1.12 * x * x) * (rpm > 7350 ? 0.2 : 1); }
 function stepPlayer(c, dt) {
   if (stepSpecial(c, dt)) { stepHazards(c, dt); return; }
@@ -101,16 +133,15 @@ function stepPlayer(c, dt) {
   const mu = 1.34 * surf * ph.grip;
   const den = Math.max(sp, 4);
   const af = Math.atan2(v + a * r, den) - dl * (u >= 0 ? 1 : -1), ar = Math.atan2(v - b * r, den);
-  // 甩尾輔助：大彎（高速＋大轉角）時讓車尾稍微鬆開、帶一點漂移角，車頭更容易切進彎；漂移角過大會自動回穩，不會轉圈
+  // 甩尾過彎：見上面的 driftStep
   const beta = Math.atan2(v, Math.max(sp, 6)) * (u >= 0 ? 1 : -1);
-  const drift = (c.ai || c.broken || reverse || offroad) ? 0 : smooth(15, 28, sp) * smooth(0.45, 0.8, Math.abs(c.steer) / Math.max(0.05, dmax)) * (1 - 0.6 * smooth(0.3, 0.9, brk));
-  c.drift = lerp(c.drift || 0, drift, Math.min(1, dt * 6));
-  let Fyf = -mu * Fzf * pac(af), Fyr = -mu * (GAME.aid ? 1.13 : 1.05) * (1 - 0.2 * c.drift) * Fzr * pac(ar) * (hb > 0.5 ? 0.35 : 1);
+  const W = c.broken || reverse || u < 1 ? 0 : driftStep(c, dt, !offroad, sp, beta, c.steer / Math.max(0.05, dmax), thr, brk, hb, ph.stab);
+  let Fyf = -mu * Fzf * pac(af), Fyr = -mu * (GAME.aid ? 1.13 : 1.05) * Fzr * pac(ar) * (hb > 0.5 ? 0.35 : 1);
   const sgnU = u > 0.3 ? 1 : u < -0.3 ? -1 : 0;
   // 煞車力依前後軸荷重分配（煞車時重量前移，前輪吃比較多），兩軸同時逼近抓地極限；放開煞車時維持原本的 62／38
   // 再多偏向前輪一些（像真的煞車系統）：前輪先逼近極限、後輪留有餘裕，高速全力煞車車尾才不會甩
   const bf = braking ? Math.min(0.88, Fzf / (Fzf + Fzr) + 0.09) : 0.62;
-  let Fxf = -Fb * bf * sgnU, Fxr = Fd - Fb * (1 - bf) * sgnU - (hb > 0.5 ? 0.5 * mu * Fzr * sgnU : 0);
+  let Fxf = -Fb * bf * sgnU, Fxr = Fd - Fb * (1 - bf) * sgnU - (hb > 0.5 ? (0.5 - 0.3 * W) * mu * Fzr * sgnU : 0);
   // 摩擦圓 + 循跡控制
   const lr = mu * Fzr, lf = mu * Fzf;
   const BITE = braking ? 1.17 : 1; // 煞車時輪胎縱向抓地較高（煞車皮與胎面的咬合），縮短煞車距離
@@ -121,18 +152,30 @@ function stepPlayer(c, dt) {
   if (Math.abs(Fxf) > lf * 0.97 * BITE) Fxf = Math.sign(Fxf) * lf * 0.97 * BITE;
   // 煞車時保留一部分橫向抓地（防鎖死的感覺），煞車中還能轉向。
   // 全力煞車時重量前移、後輪抓地本來就少：後輪要保留得比前輪多，否則車尾會先甩（過度轉向）
-  const latFloorF = braking ? 0.22 : 0.06, latFloorR = braking ? 0.55 : 0.06;
+  const latFloorF = braking ? 0.22 : 0.06, latFloorR = braking ? 0.55 : 0.36; // 油門踩到底時後輪也保留六成橫向抓地（循跡控制），直線加速不會甩尾
   Fyr *= Math.sqrt(Math.max(latFloorR, 1 - Math.min(1, Math.abs(Fxr) / lr) ** 2)); Fyf *= Math.sqrt(Math.max(latFloorF, 1 - Math.min(1, Math.abs(Fxf) / lf) ** 2));
   const rel = angDiff(c.yaw, tr.th), grade = tr.grade * Math.cos(rel);
   const drag = 0.46 * ph.drag * u * sp + (offroad ? 900 + 60 * sp : 160) * sgnU + m * g * grade;
   const cd = Math.cos(dl), sd = Math.sin(dl);
-  const ax = (Fxr + Fxf * cd - Fyf * sd - drag) / m, ay = (Fyr + Fyf * cd + Fxf * sd) / m;
+  let ax = (Fxr + Fxf * cd - Fyf * sd - drag) / m, ay = (Fyr + Fyf * cd + Fxf * sd) / m;
   let Mz = a * (Fyf * cd + Fxf * sd) - b * Fyr;
   // 穩定輔助（溫和的偏航阻尼）
-  const rref = u * dl / (L * (1 + 0.0022 * u * u));
+  // 路緣輔助（開啟穩定輔助時）：照目前的走向 0.7 秒後會衝出路面，就輕輕往路內帶一點（最多約 0.35 g）。平常完全不介入
+  let edge = 0;
+  if (GAME.aid && racing && !c.broken && u > 8) {
+    const T = 0.7, pd = _pp.d + (c.vx * tr.nx + c.vz * tr.nz) * T + 0.5 * (ay - tr.k * u * u) * T * T, over = Math.abs(pd) - (tr.hw - 1);
+    if (over > 0) edge = -Math.sign(pd) * Math.min(3.4, over * 1.5) * smooth(8, 14, sp);
+  }
+  const rref = u * dl / (L * (1 + 0.0022 * u * u)) + edge / Math.max(u, 8);
   Mz += -(r - rref) * Iz * (GAME.aid ? 2.1 : 0.7) * ph.stab * smooth(4, 14, sp);
-  // 漂移回穩：車尾甩出超過約 10° 開始把車頭拉回行進方向，超過 20° 力道很強，所以能甩得帥又不會轉圈；出彎時自動收正
-  if (c.drift > 0.01 || Math.abs(beta) > 0.2) { const ab = Math.abs(beta), k = (1.2 + 6 * smooth(0.17, 0.4, ab)) * Math.max(c.drift, 0.4) * smooth(8, 18, sp); Mz += Math.sign(beta) * ab * Iz * k * (beta * r < 0 ? 1 : 0.5); }
+  ay += edge * (1 - 0.9 * W);
+  if (W > 0) {
+    // 路線：方向盤 → 橫向加速度的對應跟一般過彎相同，上限是輪胎抓地力；車身角度：偏航率讓側滑角貼著目標走
+    const cap = mu * (g * 1.02 + aero / m); ay = lerp(ay, clamp(u * rref * DRIFT.path, -cap, cap), W * 0.9);
+    const rd = ay / Math.max(u, 5) - c.dgv + DRIFT.hold * (beta - c.dg); Mz = lerp(Mz, (rd - r) * Iz * DRIFT.yaw, W);
+    ax -= v * r * (DRIFT.keep + 0.4 * thr) * W; // 側滑的速度損失只保留一部分，油門踩著就能一路滑出彎
+  } else if (Math.abs(beta) > 0.2) { const ab = Math.abs(beta), k = (0.5 + 2.4 * smooth(0.17, 0.4, ab)) * smooth(8, 18, sp); // 關閉輔助時的輕微回穩
+     Mz += Math.sign(beta) * ab * Iz * k * (beta * r < 0 ? 1 : 0.5); }
   u += (ax + v * r) * dt; v += (ay - u * r) * dt; r += Mz / Iz * dt;
   // 低速回歸運動學模型
   const kk = 1 - smooth(1.5, 7, sp);
@@ -162,7 +205,10 @@ function stepPlayer(c, dt) {
   if (_pp.s < 3 && c.vx * _pt.tx + c.vz * _pt.tz < 0) { c.vx = 0; c.vz = 0; }
   if (_pp.s > S_END - 8) { c.vx *= 0.9; c.vz *= 0.9; }
   c.s = _pp.s; c.d = _pp.d; c.v = u; c.offroad = offroad;
-  c.slip = Math.max(c.drift * Math.min(1, Math.abs(beta) * 6) * 0.9,Math.abs(ar) > 0.11 ? (Math.abs(ar) - 0.11) * 5 : 0, spinning * 2, Math.abs(af) > 0.14 ? (Math.abs(af) - 0.14) * 3 : 0, (brk > 0.9 && sp > 20) ? 0.15 : 0) * smooth(4, 12, sp);
+  c.slip = Math.max(Math.abs(ar) > 0.11 ? (Math.abs(ar) - 0.11) * 5 : 0, spinning * 2, Math.abs(af) > 0.14 ? (Math.abs(af) - 0.14) * 3 : 0, (brk > 0.9 && sp > 20) ? 0.15 : 0) * smooth(4, 12, sp);
+  if (W > 0) c.slip = lerp(c.slip, smooth(0.05, 0.26, Math.abs(beta)), W);
+  // 畫面上的前輪與方向盤：甩尾時自動反打，指向車子真正前進的方向
+  c.sv = lerp(c.steer, clamp(beta * 0.95 + c.steer * 0.2, -0.6, 0.6), W * smooth(0.04, 0.14, Math.abs(beta)));
   c.brakeLight = c.broken ? 0 : brk > 0.05 && !reverse ? 1 : 0;
   settleCar(c, dt, _pt);
   stepHazards(c, dt);
@@ -187,7 +233,7 @@ function stepAI(c, dt, cars) {
   const p = GAME.player;
   if (p && p !== c && GAME.mode === 'race' && !c.finished) { const gap = c.s - p.s; vt *= 1 - clamp(gap / 900, -0.05, 0.07) * (GAME.diff < 2 ? 1 : 0.4); }
   // 避讓
-  let want = t.rl + c.off * smooth(0, 1, 1 - Math.abs(t.k) * 40);
+  let want = c.lane !== undefined ? c.lane : t.rl + c.off * smooth(0, 1, 1 - Math.abs(t.k) * 40);
   let block = null;
   for (const o of cars) { if (o === c) continue; const gap = o.s - c.s; if (gap > 0.5 && gap < 9 + c.v * 0.55 && Math.abs(o.d - c.d) < 2.15) { if (!block || gap < block.s - c.s) block = o; } }
   if (block) {
@@ -209,11 +255,13 @@ function stepAI(c, dt, cars) {
   trackAt(c.s, t);
   c.x = t.x + t.nx * c.d; c.z = t.z + t.nz * c.d;
   const lat = (c.d - d0) / Math.max(ds, 0.01);
-  const yawT = t.th + Math.atan(lat) + t.k * 1.2;
+  const lg = clamp(c.v * c.v * t.k / 12, -1, 1), sl = Math.sign(lg) * smooth(0.55, 1, Math.abs(lg)) * smooth(14, 22, c.v);
+  c.sl = lerp(c.sl || 0, sl, Math.min(1, dt * 3.2)); // 對手車在急彎也帶一點側滑角
+  const yawT = t.th + Math.atan(lat) + t.k * 1.2 + c.sl * 0.12;
   c.yaw += angDiff(yawT, c.yaw) * Math.min(1, dt * 10);
   c.latG = c.v * c.v * t.k; c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.steer = clamp(t.k * 2.7 * 1.6, -0.5, 0.5);
   c.gear = c.v < 18 ? 1 : c.v < 28 ? 2 : c.v < 38 ? 3 : c.v < 48 ? 4 : c.v < 58 ? 5 : 6;
-  c.rpm = Math.max(1200, c.v / RW * GEARS[c.gear - 1] * FINAL * 60 / TAU); c.slip = 0; c.offroad = false;
+  c.rpm = Math.max(1200, c.v / RW * GEARS[c.gear - 1] * FINAL * 60 / TAU); c.slip = Math.abs(c.sl) * 0.62; c.sv = lerp(c.steer, -c.sl * 0.1, Math.abs(c.sl)); c.offroad = false;
   settleCar(c, dt, t);
 }
 function collideCars(cars, dt = 0.0085) {
@@ -243,6 +291,7 @@ const AUDIO = { ctx: null, on: false,
       this.o = [['sawtooth', 1, 0.5], ['square', 0.5, 0.42], ['sawtooth', 1.5, 0.18], ['triangle', 2, 0.2]].map(([ty, mul, gn]) => { const o = x.createOscillator(); o.type = ty; const g = x.createGain(); g.gain.value = gn; o.connect(g); g.connect(sh); o.start(); return { o, mul }; });
       sh.connect(this.ef); this.ef.connect(this.eg); this.eg.connect(master);
       const n1 = mkN(); this.tf = x.createBiquadFilter(); this.tf.type = 'bandpass'; this.tf.frequency.value = 1300; this.tf.Q.value = 5; this.tg = x.createGain(); this.tg.gain.value = 0; n1.connect(this.tf); this.tf.connect(this.tg); this.tg.connect(master);
+      { const o = this.so = x.createOscillator(), l = x.createOscillator(), lg = x.createGain(), f = x.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 700; l.frequency.value = 17; lg.gain.value = 26; l.connect(lg); lg.connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1250; f.Q.value = 2.2; this.sg = x.createGain(); this.sg.gain.value = 0; o.connect(f); f.connect(this.sg); this.sg.connect(master); o.start(); l.start(); } // 輪胎尖嘯
       const n2 = mkN(); this.wf = x.createBiquadFilter(); this.wf.type = 'lowpass'; this.wf.frequency.value = 500; this.wg = x.createGain(); this.wg.gain.value = 0; n2.connect(this.wf); this.wf.connect(this.wg); this.wg.connect(master);
       this.noise = mkN(); this.hg = x.createGain(); this.hg.gain.value = 0; const hf = x.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 700; this.noise.connect(hf); hf.connect(this.hg); this.hg.connect(master);
       this.on = true; } catch (e) { this.on = false; } },
@@ -251,7 +300,7 @@ const AUDIO = { ctx: null, on: false,
     this.ef.frequency.setTargetAtTime(500 + c.rpm * 0.22 + thr * 2200, t, 0.05);
     const act = GAME.state === 'racing' || GAME.state === 'count' || GAME.state === 'finish';
     this.eg.gain.setTargetAtTime(act && !GAME.paused && !(c.broken && c.v < 1) ? (0.1 + thr * 0.16) * (CAR_MODELS[c.model || 0].phys.ev ? 0.3 : 1) : 0, t, 0.06);
-    this.tg.gain.setTargetAtTime(act && !GAME.paused ? Math.min(0.3, c.slip * 0.35) * (c.offroad ? 0.2 : 1) : 0, t, 0.05); this.tf.frequency.setTargetAtTime(1100 + Math.abs(c.v) * 9, t, 0.1);
+    { const sl = act && !GAME.paused ? sat(c.slip) * (c.offroad ? 0.2 : 1) : 0; this.tg.gain.setTargetAtTime(Math.min(0.24, sl * 0.3), t, 0.09); this.tf.frequency.setTargetAtTime(860 + sl * 340 + Math.abs(c.v) * 7, t, 0.12); this.sg.gain.setTargetAtTime(Math.max(0, sl - 0.25) * 0.05, t, 0.1); this.so.frequency.setTargetAtTime(620 + sl * 150 + Math.abs(c.v) * 4, t, 0.14); }
     this.wg.gain.setTargetAtTime(act && !GAME.paused ? Math.min(0.32, Math.abs(c.v) / 70 * 0.3 + (c.offroad ? 0.15 : 0)) : 0, t, 0.1); this.wf.frequency.setTargetAtTime(300 + Math.abs(c.v) * 22, t, 0.1);
     this.master.gain.setTargetAtTime(GAME.muted ? 0 : 0.5, t, 0.05); },
   hit(a) { if (!this.on) return; const t = this.ctx.currentTime; this.hg.gain.cancelScheduledValues(t); this.hg.gain.setValueAtTime(a * 0.9, t); this.hg.gain.exponentialRampToValueAtTime(0.001, t + 0.25); },
@@ -295,18 +344,23 @@ function steerHint() {
 }
 
 // ── 鏡頭
-const CS = { yaw: 0, x: 0, y: 0, z: 0, init: false, fov: 62 };
+const CS = { yaw: 0, x: 0, y: 0, z: 0, init: false, fov: 62 }, _cp = {}, _ct = {};
 function updateGameCamera(dt) {
   const p = GAME.player; if (!p) return;
   const sp = Math.abs(p.v), mode = GAME.camMode;
   if (!GAME.drag && GAME.mode !== 'cruise' && mode !== 4 && GAME.state === 'racing' && !p.broken) { GAME.camYaw *= Math.exp(-dt * 2.5); GAME.camPitch *= Math.exp(-dt * 2.5); }
-  if (mode === 4 && !GAME.drag) GAME.camYaw += dt * (GAME.state === 'menu' ? 0.07 : 0.12);
+  if (mode === 4 && !GAME.drag) {
+    if (GAME.state === 'menu') { CS.sway += dt * 0.065; GAME.camYaw += clamp(angDiff(-1.25 + 1.45 * Math.sin(CS.sway), GAME.camYaw), -1, 1) * Math.min(1, dt * 0.7); } // 在車子左側來回擺動：車尾 → 側面 → 車頭
+    else GAME.camYaw += dt * 0.12;
+  }
   const vyaw = sp > 3 && !p.ai ? Math.atan2(p.vx, p.vz) : p.yaw;
-  const tyaw = (p.air || p.spinO) ? trackAt(p.s, _at).th : p.yaw + angDiff(vyaw, p.yaw) * 0.45;
+  // 甩尾時鏡頭改跟著行進方向、轉得再柔一點：畫面穩穩朝前，看得到車身斜著滑過彎
+  const dw = p.ai || p.air || p.spinO ? 0 : p.dw || 0, slipA = dw ? clamp(angDiff(vyaw, p.yaw), -0.5, 0.5) * dw : 0;
+  const tyaw = (p.air || p.spinO) ? trackAt(p.s, _at).th : p.yaw + angDiff(vyaw, p.yaw) * (0.45 + 0.33 * dw);
   if (!CS.init) { CS.yaw = tyaw; CS.init = true; }
-  CS.yaw += angDiff(tyaw, CS.yaw) * Math.min(1, dt * (mode === 4 ? 1.2 : 5.5));
+  CS.yaw += angDiff(tyaw, CS.yaw) * Math.min(1, dt * (mode === 4 ? 1.2 : 5.5 - 0.9 * dw));
   REN.cockpitOn = false; CAM.near = 0.4;
-  let fov = 60 + smooth(20, 70, sp) * 12;
+  let fov = 60 + smooth(20, 70, sp) * 12 + Math.min(3.5, Math.abs(slipA) * 14);
   const shake = (GAME.shake || 0); GAME.shake = shake * Math.exp(-dt * 6);
   const jx = (hash2(REN.frame, 1, 3) - 0.5) * (shake * 0.25 + sp * 0.00025), jy = (hash2(REN.frame, 2, 3) - 0.5) * (shake * 0.25 + sp * 0.0003);
   if (GAME.show) {
@@ -318,9 +372,15 @@ function updateGameCamera(dt) {
     const k = REN.w < REN.h ? 0 : 1.35, ty = REN.w < REN.h ? -0.9 : 0;
     setCameraLook(cx, Math.max(groundY(cx, cz) + 1.0, p.y + 1.35), cz, p.x - fz * k, p.y + 0.6 + ty, p.z + fx * k); fov = 44;
   } else if (mode <= 1 || mode === 4) {
-    const dist = (mode === 0 ? 5.6 : mode === 1 ? 8.5 : 13) * GAME.camDist, hh = mode === 0 ? 1.75 : mode === 1 ? 2.6 : 4.2;
+    const orbit = mode === 4 || GAME.mode === 'cruise', menu = mode === 4 && GAME.state === 'menu';
+    const dist = (mode === 0 ? 5.6 : mode === 1 ? 8.5 : menu ? 11 : 13) * GAME.camDist; let hh = mode === 0 ? 1.75 : mode === 1 ? 2.6 : menu ? 2.7 : 4.2;
     const yaw = CS.yaw + GAME.camYaw + PI, pit = clamp(GAME.camPitch + (mode === 4 ? 0.12 : 0), -0.25, 1.2);
-    let cx = p.x + Math.sin(yaw) * dist * Math.cos(pit), cz = p.z + Math.cos(yaw) * dist * Math.cos(pit), cyy = p.y + hh + Math.sin(pit) * dist + p.pitch * -dist * 0.5;
+    let cx = p.x + Math.sin(yaw) * dist * Math.cos(pit), cz = p.z + Math.cos(yaw) * dist * Math.cos(pit);
+    if (orbit) { // 環繞車子時鏡頭留在路面上方，不會鑽進路邊的樹叢；轉到車側時靠得比較近，高度跟著放低
+      trackProject(cx, cz, p.s, _cp); const t = trackAt(_cp.s, _ct), w = t.hw + 0.9, d = w * Math.tanh(_cp.d / w); cx = t.x + t.nx * d; cz = t.z + t.nz * d;
+      hh *= lerp(0.6, 1, smooth(0.4, 0.95, Math.hypot(cx - p.x, cz - p.z) / dist));
+    }
+    let cyy = p.y + hh + Math.sin(pit) * dist + p.pitch * -dist * 0.5;
     const gy = groundY(cx, cz) + 0.45; if (cyy < gy) cyy = gy;
     const la = mode === 4 ? 0 : 6;
     if (mode === 4 && p.broken) {
@@ -329,12 +389,15 @@ function updateGameCamera(dt) {
       const by = base + 0.55 + GAME.camYaw, bd = 7.2 * GAME.camDist, bx = fx + Math.sin(by) * bd, bz = fz + Math.cos(by) * bd;
       setCameraLook(bx, Math.max(groundY(bx, bz) + 1.3, p.y + 1.8 + GAME.camPitch * 5), bz, fx, p.y + 0.85, fz); fov = 50;
     } else
-    setCameraLook(cx + jx, cyy + jy, cz, p.x + Math.sin(p.yaw) * la * Math.cos(GAME.camYaw), p.y + 1.05 + Math.sin(p.pitch) * la, p.z + Math.cos(p.yaw) * la * Math.cos(GAME.camYaw), p.air ? 0 : -p.roll * 0.15);
+    { const ly = p.yaw + (mode <= 1 ? angDiff(CS.yaw, p.yaw) * 0.62 * dw : 0); // 視線也偏向行進方向
+      let ax = 0, az = 0; if (menu) { const f = 440 / innerWidth, k = f < 0.6 ? f * Math.tan(CAM.fov / 2) * REN.w / REN.h : 0; ax = (p.z - cz) * k; az = (cx - p.x) * k; } // 選單佔了左邊 440 px：車子移到右邊空白處的中間
+      setCameraLook(cx + jx, cyy + jy, cz, p.x + ax + Math.sin(ly) * la * Math.cos(GAME.camYaw), p.y + 1.05 + Math.sin(p.pitch) * la, p.z + az + Math.cos(ly) * la * Math.cos(GAME.camYaw), p.air ? 0 : -p.roll * 0.15 - slipA * 0.12); }
     if (mode === 4 && !p.broken) fov = 50;
   } else {
-    carMatrix(p, _cm); const o = [0, 0, 0], e = mode === 2 ? [0, 1.12, 1.18] : [0.36, 1.2, -0.08];
+    carMatrix(p, _cm); const o = [0, 0, 0], e = mode === 2 ? [0, 1.12, 1.18] : [0.36, 1.13, 0.02];
     M4.tp(_cm, e[0], e[1], e[2], o);
-    const yaw = GAME.camYaw + (mode === 3 ? clamp(-p.steer * 0.5, -0.3, 0.3) : 0), pit = -GAME.camPitch * 0.8 - 0.03;
+    CS.hy = lerp(CS.hy || 0, slipA * 0.6 + (mode === 3 ? clamp(p.steer * 0.35, -0.16, 0.16) * (1 - dw) : 0), Math.min(1, dt * 6)); // 車內／引擎蓋視角：頭轉向車子前進的方向
+    const yaw = GAME.camYaw + CS.hy, pit = -GAME.camPitch * 0.8 - 0.03;
     const lx = Math.sin(yaw) * Math.cos(pit), ly = Math.sin(pit), lz = Math.cos(yaw) * Math.cos(pit), d = [0, 0, 0];
     M4.td(_cm, lx, ly, lz, d);
     setCameraLook(o[0] + jx * 0.3, o[1] + jy * 0.3, o[2], o[0] + d[0] * 10, o[1] + d[1] * 10, o[2] + d[2] * 10, -p.roll * 0.9);
@@ -351,12 +414,13 @@ function updateGameCamera(dt) {
 }
 function drawCars(phase) {
   if (phase !== 0) return;
-  const P = useProg(PROGS.car); gl.disable(gl.CULL_FACE);
-  for (const c of GAME.cars) { if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, P, false); if (c === GAME.player && REN.cockpitOn) continue; if (!sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3)) continue; drawCar(c, P, false, false); }
+  const q = GAME.cars.slice(), cp = CAM.pos; for (const c of q) c.camD = (c.x - cp[0]) ** 2 + (c.z - cp[2]) ** 2;
+  q.sort((a, b) => a.camD - b.camD); gl.disable(gl.CULL_FACE); // 由近到遠：後面被擋住的車不必著色
+  for (const c of q) { if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, useProg(PROGS.carkit), false); if (c === GAME.player && REN.cockpitOn) continue; if (!sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3)) continue; drawCar(c, null, false, false); }
   gl.enable(gl.CULL_FACE);
 }
 function drawCarsShadow(ci, C) { if (ci) return; const P = useProg(PROGS.sh_car); gl.disable(gl.CULL_FACE); for (const c of GAME.cars) { if (Math.hypot(c.x - C[0], c.z - C[2]) > C[3] + 30) continue; drawCar(c, P, true, false); if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, P, true); } gl.enable(gl.CULL_FACE); }
-function drawCockpit() { const P = useProg(PROGS.car); gl.disable(gl.CULL_FACE); drawCar(GAME.player, P, false, true); gl.enable(gl.CULL_FACE); }
+function drawCockpit() { gl.disable(gl.CULL_FACE); drawCar(GAME.player, null, false, true); gl.enable(gl.CULL_FACE); }
 
 // ── HUD
 const HUDC = {};
@@ -472,7 +536,7 @@ function stepGame(dt) {
   if (GAME.state === 'racing') {
     GAME.time += dt;
     if (!p.ai && !p.finished && !p.broken) { const wrongWay = Math.abs(angDiff(p.yaw, trackAt(p.s, _at).th)) > 2.2; const stuck = Math.abs(p.v) < 1.2 && INP.thr > 0.5 && GAME.time > 3; GAME.stuckT = (stuck || wrongWay) ? (GAME.stuckT || 0) + dt : 0; if (GAME.stuckT > (wrongWay ? 4 : 2.2)) { GAME.stuckT = 0; resetCar(); } }
-    for (const c of GAME.cars) if (!c.finished && !c.remote && c.s >= S_FINISH) { c.finished = true; c.ftime = GAME.time; if (c === p && GAME.mode !== 'cruise') finishRace(); if (c === p && GAME.mode === 'cruise') { toast('抵達松柏嶺受天宮'); setTimeout(() => { if (GAME.mode === 'cruise') showMenu(); }, 4000); } }
+    for (const c of GAME.cars) if (!c.finished && !c.remote && c.s >= S_FINISH) { c.finished = true; c.ftime = GAME.time; if (c === p && GAME.mode !== 'cruise') finishRace(); if (c === p && GAME.mode === 'cruise') { toast('抵達' + LANDMARKS[LANDMARKS.length - 1].name); setTimeout(() => { if (GAME.mode === 'cruise') showMenu(); }, 4000); } }
     if (GAME.mode === 'attract' && p.s > S_FINISH - 400) placeOnTrack(p, 300, -1.5);
   }
   if (GAME.state === 'menu' && p.s > S_FINISH - 400) placeOnTrack(p, 300, -1.5);
@@ -482,7 +546,7 @@ function stepGame(dt) {
 }
 function finishRace() {
   GAME.state = 'finish'; const p = GAME.player; updateHUD(0);
-  const key = 'best_' + ROUTE.key + '_' + GAME.mode; let best = null; try { best = parseFloat(localStorage.getItem(key)); } catch (e) { }
+  const key = 'best2_' + ROUTE.key + '_' + GAME.mode; let best = null; try { best = parseFloat(localStorage.getItem(key)); } catch (e) { }
   const nb = !(best > 0) || p.ftime < best; if (nb) { try { localStorage.setItem(key, String(p.ftime)); } catch (e) { } }
   $('resPos').textContent = GAME.mode === 'race' ? '第 ' + GAME.pos + ' 名' : '完成計時'; $('resTime').textContent = fmtTime(p.ftime);
   $('resBest').textContent = nb ? '個人最佳紀錄' : '個人最佳 ' + fmtTime(best);
