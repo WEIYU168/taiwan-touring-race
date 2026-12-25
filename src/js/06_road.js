@@ -23,7 +23,7 @@ function roadFlags(i) {
 }
 
 function buildRoad() {
-  ROAD.chunks = [];
+  ROAD.chunks = []; const aRoad = new Arena(), aSh = new Arena();
   const CH = ROAD.CH, tr = {};
   const nSh = SH_OFF.length;
   for (let c0 = 0; c0 < TR.n - 1; c0 += CH) {
@@ -44,7 +44,7 @@ function buildRoad() {
     }
     const idx = new Uint16Array((ns - 1) * (NU - 1) * 6); let q = 0;
     for (let j = 0; j < ns - 1; j++) for (let k = 0; k < NU - 1; k++) { const a = j * NU + k; idx[q++] = a; idx[q++] = a + NU; idx[q++] = a + NU + 1; idx[q++] = a; idx[q++] = a + NU + 1; idx[q++] = a + 1; }
-    const road = mkVAO([{ loc: 0, data: P, size: 3 }, { loc: 1, data: N, size: 3 }, { loc: 2, data: U, size: 4 }, { loc: 3, data: X, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], idx);
+    const road = aRoad.add([{ loc: 0, data: P, size: 3 }, { loc: 1, data: N, size: 3 }, { loc: 2, data: U, size: 4 }, { loc: 3, data: X, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], [idx]);
     // ── 路肩（兩側）
     const nv = ns * nSh * 2, SP = new Float32Array(nv * 3), SN = new Int8Array(nv * 4), M0 = new Uint8Array(nv * 4), M1 = new Uint8Array(nv * 4), M2 = new Uint8Array(nv * 4);
     for (let side = 0; side < 2; side++) {
@@ -87,11 +87,12 @@ function buildRoad() {
       for (let j = 0; j < ns - 1; j++) for (let k = 0; k < nSh - 1; k++) { const a = base + j * nSh + k, b = a + nSh;
         if (side === 0) { sidx[q++] = a; sidx[q++] = b; sidx[q++] = b + 1; sidx[q++] = a; sidx[q++] = b + 1; sidx[q++] = a + 1; }
         else { sidx[q++] = a; sidx[q++] = b + 1; sidx[q++] = b; sidx[q++] = a; sidx[q++] = a + 1; sidx[q++] = b + 1; } } }
-    const sh = mkVAO([{ loc: 0, data: SP, size: 3 }, { loc: 1, data: SN, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
-    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], sidx);
+    const sh = aSh.add([{ loc: 0, data: SP, size: 3 }, { loc: 1, data: SN, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
+    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], [sidx]);
     const im = (c0 + c1) >> 1;
     ROAD.chunks.push({ road, sh, cx: TR.x[im], cy: TR.y[im], cz: TR.z[im], r: CH * DS * 0.5 + 30, i0: c0, i1: c1 });
   }
+  ROAD.mRoad = aRoad.build(); ROAD.mSh = aSh.build();
   buildSideRoads();
   buildDecals();
 }

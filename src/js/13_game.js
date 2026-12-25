@@ -412,15 +412,25 @@ function updateGameCamera(dt) {
   REN.lightsOn = SKY.key === 'day' ? 0 : 0.65;
   REN.fogBoost = fogAt(CS.fogS = p.s);
 }
+const stranded = c => c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6, _cl = [];
 function drawCars(phase) {
   if (phase !== 0) return;
-  const q = GAME.cars.slice(), cp = CAM.pos; for (const c of q) c.camD = (c.x - cp[0]) ** 2 + (c.z - cp[2]) ** 2;
-  q.sort((a, b) => a.camD - b.camD); gl.disable(gl.CULL_FACE); // 由近到遠：後面被擋住的車不必著色
-  for (const c of q) { if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, useProg(PROGS.carkit), false); if (c === GAME.player && REN.cockpitOn) continue; if (!sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3)) continue; drawCar(c, null, false, false); }
+  const cp = CAM.pos; _cl.length = 0;
+  for (const c of GAME.cars) { if ((c === GAME.player && REN.cockpitOn) || !sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3)) continue; c.camD = (c.x - cp[0]) ** 2 + (c.z - cp[2]) ** 2; _cl.push(c); }
+  _cl.sort((a, b) => a.camD - b.camD); gl.disable(gl.CULL_FACE); // 由近到遠：後面被擋住的車不必著色
+  bindTex(0, TEX.plate); bindTex(1, TEX.livery); // 就算畫面裡沒有車也要綁：後面的車主、愛心用同一個程式
+  if (_cl.length) drawCarList(_cl, false); for (const c of GAME.cars) if (stranded(c)) drawDriver(c, useProg(PROGS.carkit), false);
   gl.enable(gl.CULL_FACE);
 }
-function drawCarsShadow(ci, C) { if (ci) return; const P = useProg(PROGS.sh_car); gl.disable(gl.CULL_FACE); for (const c of GAME.cars) { if (Math.hypot(c.x - C[0], c.z - C[2]) > C[3] + 30) continue; drawCar(c, P, true, false); if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, P, true); } gl.enable(gl.CULL_FACE); }
-function drawCockpit() { gl.disable(gl.CULL_FACE); drawCar(GAME.player, null, false, true); gl.enable(gl.CULL_FACE); }
+function drawCarsShadow() {
+  const P = useProg(PROGS.sh_car); gl.disable(gl.CULL_FACE);
+  for (const c of GAME.cars) {
+    if (!shadowSees(0, c.x, c.y + 0.7, c.z, 3)) continue;
+    const M = CARM.models[c.model || 0]; carMatrix(c, _cm); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P); drawM(c === GAME.player ? M.sh : M.shLow); if (stranded(c)) drawDriver(c, P, true);
+  }
+  gl.enable(gl.CULL_FACE);
+}
+function drawCockpit() { gl.disable(gl.CULL_FACE); drawCarList([GAME.player], true); gl.enable(gl.CULL_FACE); }
 
 // ── HUD
 const HUDC = {};

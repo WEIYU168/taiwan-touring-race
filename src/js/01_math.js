@@ -40,10 +40,6 @@ function ridged(x, z, oct, seed = 0) {
   for (let i = 0; i < oct; i++) { const v = 1 - Math.abs(vnoise(x * f, z * f, seed + i * 31) * 2 - 1); s += a * v * v; n += a; a *= 0.5; f *= 2.1; }
   return s / n;
 }
-function noise1(x, seed = 0) {
-  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
-  return lerp(hash2(i, 77, seed), hash2(i + 1, 77, seed), u);
-}
 
 // ───────────────────────── mat4 (column-major) ─────────────────────────
 const M4 = {
@@ -141,11 +137,6 @@ const M4 = {
     o[2] = m[2] * x + m[6] * y + m[10] * z;
     return o;
   }
-};
-const V3 = {
-  norm(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; v[0] /= l; v[1] /= l; v[2] /= l; return v; },
-  cross(a, b, o) { const x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0]; o[0] = x; o[1] = y; o[2] = z; return o; },
-  dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 };
 // frustum planes from viewProj (for sphere culling)
 function frustumPlanes(vp, out) {

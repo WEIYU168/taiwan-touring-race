@@ -91,10 +91,11 @@ function carCabin(S) {
 
 // 車身網格（下半身＋車艙），左右鏡射；lod＝0 精細、1 粗略（遠車與陰影）
 function buildCarBody(S, C, lod) {
-  const pos = [], nrm = [], uv = [], ext = [], idx = [], sp = S.sp;
-  const cell = (a, b, c, d) => { for (const [i, j, k] of [[a, b, c], [a, c, d]]) { const ux = pos[j * 3] - pos[i * 3], uy = pos[j * 3 + 1] - pos[i * 3 + 1], uz = pos[j * 3 + 2] - pos[i * 3 + 2], vx = pos[k * 3] - pos[i * 3], vy = pos[k * 3 + 1] - pos[i * 3 + 1], vz = pos[k * 3 + 2] - pos[i * 3 + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (Math.hypot(nx, ny, nz) < 1e-9) continue; const s = nx * (nrm[i * 3] + nrm[j * 3] + nrm[k * 3]) + ny * (nrm[i * 3 + 1] + nrm[j * 3 + 1] + nrm[k * 3 + 1]) + nz * (nrm[i * 3 + 2] + nrm[j * 3 + 2] + nrm[k * 3 + 2]); if (s >= 0) idx.push(i, j, k); else idx.push(i, k, j); } };
-  const NA = lod ? 46 : 140, VS = []; { const n1 = lod ? 11 : 32, n2 = lod ? 4 : 14; for (let j = 0; j <= n1; j++) VS.push(0.04 + 0.96 * j / n1); for (let j = 1; j <= n2; j++) VS.push(1 + j / n2); }
-  const NU = lod ? 22 : 64, CS = lod ? [0, 0.5, 1, 1.5, 2, 2.5, 3] : [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.12, 2.25, 2.4, 2.55, 2.7, 2.85, 3];
+  const pos = [], nrm = [], uv = [], ext = [], idx = [], cabI = [], sp = S.sp; let out = idx; // 車室的三角形排在最後：玻璃那一層只要重畫車室
+  const cell = (a, b, c, d) => { for (const [i, j, k] of [[a, b, c], [a, c, d]]) { const ux = pos[j * 3] - pos[i * 3], uy = pos[j * 3 + 1] - pos[i * 3 + 1], uz = pos[j * 3 + 2] - pos[i * 3 + 2], vx = pos[k * 3] - pos[i * 3], vy = pos[k * 3 + 1] - pos[i * 3 + 1], vz = pos[k * 3 + 2] - pos[i * 3 + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (Math.hypot(nx, ny, nz) < 1e-9) continue; const s = nx * (nrm[i * 3] + nrm[j * 3] + nrm[k * 3]) + ny * (nrm[i * 3 + 1] + nrm[j * 3 + 1] + nrm[k * 3 + 1]) + nz * (nrm[i * 3 + 2] + nrm[j * 3 + 2] + nrm[k * 3 + 2]); if (s >= 0) out.push(i, j, k); else out.push(i, k, j); } };
+  // lod：0 近看、2 十公尺外、1 遠處與影子
+  const NA = [140, 46, 84][lod], VS = []; { const n1 = [32, 11, 20][lod], n2 = [14, 4, 8][lod]; for (let j = 0; j <= n1; j++) VS.push(0.04 + 0.96 * j / n1); for (let j = 1; j <= n2; j++) VS.push(1 + j / n2); }
+  const NU = [64, 22, 40][lod], CS = lod === 1 ? [0, 0.5, 1, 1.5, 2, 2.5, 3] : lod === 2 ? [0, 0.2, 0.45, 0.7, 1, 1.35, 1.7, 2, 2.2, 2.45, 2.7, 3] : [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.12, 2.25, 2.4, 2.55, 2.7, 2.85, 3];
   const low = [], cab = [];
   for (let i = 0; i <= NA; i++) for (const v of VS) { const a = S.A * i / NA, p = S.at(a, v), n = S.nr(a, v); if (i === 0 || i === NA || v >= 1.999) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } low.push([p, n, a, v]); }
   for (let i = 0; i <= NU; i++) for (const c of CS) { const t = i / NU, g = C.at(t, c), n = C.nr(t, c); if (c >= 2.999) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } cab.push([g.p, n, g.e]); }
@@ -104,9 +105,18 @@ function buildCarBody(S, C, lod) {
     for (let i = 0; i < NA; i++) for (let j = 0; j < V - 1; j++) { const z0 = low[i * V + j][0][2], z1 = low[(i + 1) * V + j][0][2]; if (VS[j] >= 0.999 && z0 < sp.cabF - 0.01 && z1 > sp.cabR + 0.01) continue; cell(b + i * V + j, b + (i + 1) * V + j, b + (i + 1) * V + j + 1, b + i * V + j + 1); }
     b = pos.length / 3; const M = CS.length;
     for (const [p, n, e] of cab) { pos.push(p[0] * sx, p[1], p[2]); nrm.push(n[0] * sx, n[1], n[2]); uv.push(0, 0, 1); ext.push(e[0], e[1], e[2], e[3]); }
-    for (let i = 0; i < NU; i++) for (let j = 0; j < M - 1; j++) cell(b + i * M + j, b + (i + 1) * M + j, b + (i + 1) * M + j + 1, b + i * M + j + 1);
+    out = cabI; for (let i = 0; i < NU; i++) for (let j = 0; j < M - 1; j++) cell(b + i * M + j, b + (i + 1) * M + j, b + (i + 1) * M + j + 1, b + i * M + j + 1); out = idx;
   }
-  return mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: new Float32Array(uv), size: 3 }, { loc: 4, data: new Float32Array(ext), size: 4 }], new Uint16Array(idx));
+  const cab0 = idx.length; for (const k of cabI) idx.push(k);
+  const m = mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: new Float32Array(uv), size: 3 }, { loc: 4, data: new Float32Array(ext), size: 4 }], new Uint16Array(idx));
+  m.cab0 = cab0; if (lod) m.geo = { p: pos, nv: pos.length / 3, i: idx, ni: idx.length }; return m;
+}
+// 影子專用：車身、尾翼、四個輪子合成一個只有位置的網格，一台車一次畫完
+function carShadowMesh(body, wing, zw, wid) {
+  const P = [], I = [], add = (g, f) => { const b = P.length / 3; for (let k = 0; k < g.nv * 3; k += 3) P.push(...f(g.p[k], g.p[k + 1], g.p[k + 2])); for (let k = 0; k < g.ni; k++) I.push(g.i[k] + b); };
+  for (const g of [body.geo, wing]) add(g, (x, y, z) => [x, y, z]);
+  for (const sz of [1, -1]) for (const sx of [1, -1]) add(CARM.wheelLow.geo, (x, y, z) => [sx * (CARGEO.track * wid + x), y + CARGEO.wr, sz * zw + sx * z]);
+  body.geo = null; return mkVAO([{ loc: 0, data: new Float32Array(P), size: 3 }], P.length / 3 < 65536 ? new Uint16Array(I) : new Uint32Array(I));
 }
 
 // ── 貼著車身的零件工具 ──
@@ -186,7 +196,7 @@ function buildCarKit(S, C) {
   // 車尾：車款名稱、車牌框、反光片、排氣管、後擾流
   const mi = CAR_MODELS.indexOf(sp), decal = (b0, y0, w, h, u0, v0, u1, v1, off = 0.0015) => { mb.lay(CM.DECAL).col(1, 1, 1, 1); const n = 8; for (let i = 0; i < n; i++) { const q = k => { const a = b0 + w * (k / n - 0.5), p = S.pt(A + a, y0 - h / 2, off), r = S.pt(A + a, y0 + h / 2, off); return [p, r, lerp(u0, u1, k / n)]; }, L = q(i), M = q(i + 1); facet(mb, [L[0].p, M[0].p, M[1].p, L[1].p], [L[0].n, M[0].n, M[1].n, L[1].n], [[L[2], v1], [M[2], v1], [M[2], v0], [L[2], v0]]); } };
   { const u = (mi % 2) * 0.5, v = 0.25 + (mi / 2 | 0) * 0.0625; decal(D.nmX === undefined ? -0.36 : D.nmX, D.nmY || 0.79, 0.4, 0.05, u, v, u + 0.5, v + 0.0625); }
-  const plate = (a, y) => { const s = S.pt(a, y, 0.004), n = s.n; s.n = [0, n[1] * 0.6, n[2] > 0 ? 1 : -1]; mb.m = normFrame(s); gloss(mb); mb.box(0, 0, 0.002, 0.205, 0.07, 0.008); mb.lay(CM.PLATE).col(1, 1, 1, 1); const b = mb.nv; for (const [x, yy, u, v] of [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]]) mb.v(x * 0.19, yy * 0.052, 0.0115, 0, 0, 1, u, v); mb.quad(b, b + 1, b + 2, b + 3); mb.m = null; };
+  const plate = (a, y) => { const s = S.pt(a, y, 0.004), n = s.n; s.n = [0, n[1] * 0.6, n[2] > 0 ? 1 : -1]; mb.m = normFrame(s); gloss(mb); mb.box(0, 0, 0.002, 0.205, 0.07, 0.008); mb.lay(CM.PLATE).col(1, 1, 1, 1); const b = mb.nv; for (const [x, yy, u, v] of [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]]) mb.v(x * 0.19, yy * 0.052, 0.016, 0, 0, 1, u, v); mb.quad(b, b + 1, b + 2, b + 3); mb.m = null; };
   plate(0, D.pf || 0.3); plate(A, D.pr || 0.67);
   { gloss(mb); const y = (D.pr || 0.67) + 0.078; carBead(mb, S, [[A - 0.2, y], [A, y], [A + 0.2, y]], 0.016, 0.02, -0.004, 1); mb.lay(CM.DRL).col(0.5, 0.5, 0.5, 1); carBead(mb, S, [[A - 0.05, y - 0.012], [A + 0.05, y - 0.012]], 0.006, 0.004, 0.01, 1); }
   for (const f of [1, -1]) { mb.lay(CM.TAIL).col(0.5, 0, 0, 1); carBead(mb, S, [[A - 0.77, 0.4], [A - 0.93, 0.404]], 0.018, 0.003, 0, f); }
@@ -230,7 +240,7 @@ function buildCarKit(S, C) {
   { const z = sp.roofR + 0.16, t = C.tOfZ(z), g = C.at(t, 3).p; body(mb); if (gt) gloss(mb); const N = 9; for (let i = 0; i < N; i++) { const P = k => { const u = k / N, h = 0.062 * Math.pow(Math.sin(Math.pow(u, 1.7) * PI * 0.93 + 0.1), 0.8), w = 0.026 * Math.sin(u * PI * 0.9 + 0.12), zz = z + 0.09 - u * 0.18, y0 = C.at(C.tOfZ(zz), 3).p[1] - 0.004; return [zz, y0, h, w]; }, a = P(i), b = P(i + 1); for (const s of [-1, 1]) facet(mb, [[s * a[3], a[1], a[0]], [s * b[3], b[1], b[0]], [s * 0.003, b[1] + b[2], b[0]], [s * 0.003, a[1] + a[2], a[0]]], [[s, 0.25, 0.1]]); } }
   const wb = new MB(2048); buildCarWing(wb, S, C, { carbon, gloss, body, chrome });
   if (D.vent) for (const f of [1, -1]) for (let k = 0; k < 4; k++) { const z = 1.62 - k * 0.055, y = S.at(S.aOfZ(z), 1.55)[1], x = 0.34; gloss(mb); facet(mb, [[(x - 0.09) * f, y + 0.004, z], [(x + 0.09) * f, y - 0.002, z - 0.012], [(x + 0.09) * f, y + 0.012, z - 0.038], [(x - 0.09) * f, y + 0.017, z - 0.026]], [[0, 0.8, 0.6]]); }
-  return { kit: mb.build(), glass: gb.build(), wing: wb.nv ? wb.build() : null };
+  const wing0 = mb.ni; mb.append(wb); return { kit: Object.assign(mb.build(), { wing0 }), glass: gb.build(), wing: wb }; // 尾翼排在最後，遠車只畫這一段
 }
 // 機翼斷面（沿 X 展開）
 function wingLoft(mb, span, chord, thick, camber, yAt, zAt, pitch) {
@@ -254,7 +264,7 @@ function buildCarWheel(style, lod) {
   const mb = new MB(8192), hb = new MB(2048), bb = new MB(1024), W = 0.118, seg = lod ? 20 : 56;
   const rev = (m, prof, s = seg) => { const b0 = m.nv; for (let k = 0; k < prof.length; k++) { const a = prof[Math.max(0, k - 1)], b = prof[Math.min(prof.length - 1, k + 1)], dr = b[0] - a[0], dx = b[1] - a[1], l = Math.hypot(dr, dx) || 1; for (let i = 0; i <= s; i++) { const t = i / s * TAU, c = Math.cos(t), q = Math.sin(t); m.v(prof[k][1], q * prof[k][0], c * prof[k][0], -dr / l, q * dx / l, c * dx / l, i / s, prof[k][0]); } } for (let k = 0; k < prof.length - 1; k++) for (let i = 0; i < s; i++) { const a = b0 + k * (s + 1) + i, P = [a, a + 1, a + s + 2, a + s + 1]; const p = m.p, e = (i0, i1) => [p[i1 * 3] - p[i0 * 3], p[i1 * 3 + 1] - p[i0 * 3 + 1], p[i1 * 3 + 2] - p[i0 * 3 + 2]], u = e(P[0], P[1]), v = e(P[0], P[2]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], q = m.n, o = a + s + 2; if (n[0] * (q[a * 3] + q[o * 3]) + n[1] * (q[a * 3 + 1] + q[o * 3 + 1]) + n[2] * (q[a * 3 + 2] + q[o * 3 + 2]) >= 0) m.quad(P[0], P[1], P[2], P[3]); else m.quad(P[0], P[3], P[2], P[1]); } };
   mb.lay(CM.TYRE).col(0.02, 0.02, 0.021, 1); rev(mb, [[0.236, -W + 0.012], [0.262, -W], [0.3, -W - 0.004], [0.318, -W + 0.006], [0.328, -W + 0.024], [0.33, -0.05], [0.33, 0.05], [0.328, W - 0.024], [0.318, W - 0.006], [0.3, W + 0.004], [0.262, W], [0.236, W - 0.012]]);
-  if (lod) { mb.lay(CM.RIMBLUR).col(0.5, 0.5, 0.52, 1); rev(mb, [[0.236, 0.106], [0.215, 0.09], [0.05, 0.062], [0.001, 0.064]]); return { spin: mb.build() }; }
+  if (lod) { mb.lay(CM.RIMBLUR).col(0.5, 0.5, 0.52, 1); rev(mb, [[0.236, 0.106], [0.215, 0.09], [0.05, 0.062], [0.001, 0.064]]); return { spin: mb.build(), geo: { p: mb.p, nv: mb.nv, i: mb.i, ni: mb.ni } }; }
   const dark = style === 0 || style === 3, rim = dark ? [0.05, 0.05, 0.055] : [0.52, 0.53, 0.55];
   const mat = (m, k = 1) => m.lay(CM.RIM).col(rim[0] * k, rim[1] * k, rim[2] * k, 1);
   mat(mb, 0.7); rev(mb, [[0.212, 0.05], [0.212, -0.09], [0.225, -0.106]]); mat(mb, dark ? 1.3 : 1.05); rev(mb, [[0.212, 0.05], [0.216, 0.092], [0.226, 0.106], [0.238, 0.107], [0.241, 0.1]]);

@@ -32,15 +32,19 @@ vec3 deformCar(vec3 p){
   }
   return q;
 }`;
-const CAR_VS = GLSL_HEAD + CAR_DEFORM + `
+// 零件與半透明層可一次畫多份（四個車輪、全部車底陰影）：uMulti＝uInst 的起點＋1，0 表示用 uModel
+const CAR_VS = part => GLSL_HEAD + (part ? `
+uniform mat4 uInst[8]; uniform int uMulti; out vec2 vI;
+#define MODEL (uMulti > 0 ? uInst[max(gl_InstanceID + uMulti - 1, 0)] : uModel)
+` : '\n#define MODEL uModel\n') + CAR_DEFORM + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aUV; layout(location=3) in vec4 aCol; layout(location=4) in vec4 aExt;
 uniform mat4 uModel;
 out vec3 vW; out vec3 vN; out vec3 vO; out vec3 vON; out vec3 vUV; out vec4 vCol; out vec4 vExt; out float vDent;
-void main(){ vec3 p = deformCar(aPos); vec4 w = uModel * vec4(p, 1.); vW = w.xyz; vN = mat3(uModel) * aNrm; vO = aPos; vON = aNrm; vUV = aUV; vCol = aCol; vExt = aExt; vDent = dentW; gl_Position = uViewProj * w; }`;
+void main(){ vec3 p = deformCar(aPos); mat4 M = MODEL; vec4 w = vec4((M * vec4(p, 1.)).xyz, 1.); vW = w.xyz; vN = mat3(M) * aNrm; vO = aPos; vON = aNrm; vUV = aUV; vCol = aCol; vExt = aExt; vDent = dentW; gl_Position = uViewProj * w;${part ? ' vI = vec2(M[0].w, M[1].w);' : ''} }`;
 // 模式 uP.x：0 車身、1 車輪、2 零件／內裝／車主、4 愛心、5 車窗玻璃、6 燈殼外罩、7 旋轉模糊的輪面、8 車底接地陰影
 // 依用途拆成三個較小的著色器（PART 0 車身、1 零件／車輪／內裝／車主／愛心、2 半透明層），可同時編譯，開機快很多
 const CAR_FS = part => GLSL_HEAD + GLSL_LIGHT + '#define PART ' + part + `
-in vec3 vW; in vec3 vN; in vec3 vO; in vec3 vON; in vec3 vUV; in vec4 vCol; in vec4 vExt; in float vDent; out vec4 oCol;
+in vec3 vW; in vec3 vN; in vec3 vO; in vec3 vON; in vec3 vUV; in vec4 vCol; in vec4 vExt; in float vDent; ${part ? 'in vec2 vI; ' : ''}out vec4 oCol;
 uniform mat4 uModel;
 uniform vec3 uBody, uAccent; uniform vec4 uP;   // 模式、內裝旗標、煞車、速度
 uniform float uInside; uniform vec4 uDmg; uniform sampler2D uTex0, uTex1;
@@ -118,10 +122,10 @@ void main(){
   mpp = max(length(dFdx(vO)), length(dFdy(vO))) + 1e-6;
   float dmg = uDmg.y;
 #if PART == 2
-  if(uP.x > 7.5){ // 接地陰影
-    float d = length(max(abs(vO.xz - vec2(0., .0)) - vec2(.6, uGeo.y + .45), 0.));
-    float w = exp(-dot(vec2(abs(vO.x) - .8, abs(vO.z) - uGeo.y)*vec2(5.5, 3.4), vec2(abs(vO.x) - .8, abs(vO.z) - uGeo.y)*vec2(5.5, 3.4)));
-    oCol = vec4(fogged(vec3(.004), vW), uP.y*clamp((1. - smoothstep(-.1, .55, d))*.62 + w*.4, 0., .86)); return;
+  if(uP.x > 7.5){ // 接地陰影：濃度與軸距半長放在矩陣最後一列
+    float d = length(max(abs(vO.xz - vec2(0., .0)) - vec2(.6, vI.y + .45), 0.));
+    float w = exp(-dot(vec2(abs(vO.x) - .8, abs(vO.z) - vI.y)*vec2(5.5, 3.4), vec2(abs(vO.x) - .8, abs(vO.z) - vI.y)*vec2(5.5, 3.4)));
+    oCol = vec4(fogged(vec3(.004), vW), vI.x*clamp((1. - smoothstep(-.1, .55, d))*.62 + w*.4, 0., .86)); return;
   }
   if(uP.x > 6.5){ // 輪輻旋轉模糊
     float r = vUV.y, st = texture(uNoise, vec2(r*9., .5)).r; vec3 c = vCol.rgb*(uSunCol.rgb*max(dot(n, uSun.xyz), 0.)*shadowAt(vW, n)*.8 + ambientL(n))*(.6 + .7*st) + envAt(reflect(-V, n), .5)*vCol.rgb*.5;
@@ -405,14 +409,14 @@ function buildLiveryTex() {
   TEX.livery = texFromCanvas(c, { wrap: gl.CLAMP_TO_EDGE });
 }
 function buildCarMeshes() {
-  buildPlateTex(); buildLiveryTex();
+  buildPlateTex(); buildLiveryTex(); CARM.wheelLow = buildCarWheel(0, 1);
   const far = Q4(0, [90, 90], [90.1, 90], [90.1, 90.1], [90, 90.1]);
   CARM.models = CAR_MODELS.map(sp => {
-    const S = carSurface(sp), C = carCabin(S), D = sp.dsg, K = buildCarKit(S, C), q = new Float32Array(56), qr = new Float32Array(7), ts = new Float32Array(24);
+    const S = carSurface(sp), C = carCabin(S), D = sp.dsg, K = buildCarKit(S, C), mid = buildCarBody(S, C, 2), low = buildCarBody(S, C, 1), q = new Float32Array(56), qr = new Float32Array(7), ts = new Float32Array(24);
     [D.gr, D.lw, D.ik, D.hl, D.ex, D.tl, D.tl2].forEach((Q, i) => { Q = Q || far; qr[i] = Q.r; Q.q.forEach((p, k) => { q[i * 8 + k * 2] = p[0]; q[i * 8 + k * 2 + 1] = p[1]; }); }); D.ts.forEach((t, i) => ts.set(t, i * 4));
-    return { sp, A: S.A, zw: S.zw, sill: D.sill || 0.15, q, qr, ts, nts: D.ts.length + (D.clad ? 10 : 0), hatch: sp.wing === 'roof' ? 1 : 0, cab: (C.top - 0.075 - 0.26) / 1.05, body: buildCarBody(S, C, 0), low: buildCarBody(S, C, 1), kit: K.kit, glass: K.glass, wing: K.wing, wheel: buildCarWheel(D.whl, 0) };
+    return { sp, A: S.A, zw: S.zw, sill: D.sill || 0.15, q, qr, ts, nts: D.ts.length + (D.clad ? 10 : 0), hatch: sp.wing === 'roof' ? 1 : 0, cab: (C.top - 0.075 - 0.26) / 1.05, body: buildCarBody(S, C, 0), mid, low, sh: carShadowMesh(mid, K.wing, S.zw, D.wid || 1), shLow: carShadowMesh(low, K.wing, S.zw, D.wid || 1), kit: K.kit, glass: K.glass, wheel: buildCarWheel(D.whl, 0) };
   });
-  CARM.wheelLow = buildCarWheel(0, 1); CARM.cabinD = buildCarCabin(true); CARM.cabin = buildCarCabin(false);
+  CARM.cabinD = buildCarCabin(true); CARM.cabin = buildCarCabin(false);
   { const mb = new MB(16); mb.lay(-1).col(0, 0, 0, 1); mb.q4([-1.25, 0.03, 2.55], [1.25, 0.03, 2.55], [1.25, 0.03, -2.55], [-1.25, 0.03, -2.55]); CARM.blob = mb.build(); }
   { const mb = new MB(2048), seg = 36; // 方向盤（XY 平面）：平底、碳纖維輻條、換檔燈
     const R = a => { const y = Math.sin(a) * 0.17; return [Math.cos(a) * 0.17, Math.max(y, -0.142)]; };
@@ -484,21 +488,24 @@ function carMatrix(c, out) {
 const DMG_MAX = 15;
 const _noDent = new Float32Array(40);
 function wreckOf(c) { const k = c.dmg || 0; return k >= DMG_MAX ? 1 : k >= DMG_MAX - 1 ? 0.85 : k >= DMG_MAX - 4 ? (k - (DMG_MAX - 5)) * 0.08 : 0; }
-function setDamageUniforms(c, P, deform) {
-  gl.uniform4fv(P.u('uDent[0]'), c.dents || _noDent);
-  gl.uniform4f(P.u('uDmg'), wreckOf(c), (c.dmg || 0) / DMG_MAX, deform ? 1 : 0, c.broken ? 1 : 0);
+function setDamageUniforms(c, P) {
+  const w = wreckOf(c), on = w > 0 || !!c.dents; if (on) gl.uniform4fv(P.u('uDent[0]'), c.dents || _noDent);
+  gl.uniform4f(P.u('uDmg'), w, (c.dmg || 0) / DMG_MAX, on ? 1 : 0, c.broken ? 1 : 0);
 }
-// 細節等級：2＝可看進車內的近車、1＝中距離（不透明玻璃、簡化車身）、0＝遠車
-function carLod(c) { const d = Math.hypot(c.x - CAM.pos[0], c.y - CAM.pos[1], c.z - CAM.pos[2]) * CAM.fov / 1.05, n = REN.q === QUALITY.high ? 32 : REN.q === QUALITY.med ? 24 : REN.q === QUALITY.low ? 13 : 0; return d < n ? 2 : d < n * 1.6 + 26 ? 1 : 0; }
+// 細節等級：3＝十公尺內、2＝可看進車內的近車、1＝中距離（不透明玻璃、簡化車身）、0＝遠車
+const carNear = () => REN.q === QUALITY.high ? 27 : REN.q === QUALITY.med ? 21 : REN.q === QUALITY.low ? 12 : 0;
+function carLod(c) { const d = c.ld = Math.hypot(c.x - CAM.pos[0], c.y - CAM.pos[1], c.z - CAM.pos[2]) * CAM.fov / 1.05, n = carNear(); return d < n ? (d < 10 ? 3 : 2) : d < n * 0.8 + 22 ? 1 : 0; }
 const drawM = m => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); };
 function setCarUniforms(c, P, M, lod, inside) {
   const sp = M.sp, o = sp.opt;
   gl.uniform4f(P.u('uCab'), sp.cabF, sp.roofF, sp.roofR, sp.cabR); gl.uniform4f(P.u('uCab2'), sp.bpil, sp.cpil, M.hatch, M.nts); gl.uniform4f(P.u('uCarOpt'), o[0], o[1], o[2], o[3]);
-  gl.uniform4f(P.u('uGeo'), M.A, M.zw, M.sill, lod); gl.uniform4fv(P.u('uQ[0]'), M.q); gl.uniform1fv(P.u('uQr[0]'), M.qr); gl.uniform4fv(P.u('uTs[0]'), M.ts);
+  gl.uniform4f(P.u('uGeo'), M.A, M.zw, M.sill, Math.min(2, lod)); gl.uniform4fv(P.u('uQ[0]'), M.q); gl.uniform1fv(P.u('uQr[0]'), M.qr); gl.uniform4fv(P.u('uTs[0]'), M.ts);
   const i = (c.idx || 0) % 8, k = CAR_NUMS[i]; gl.uniform3f(P.u('uNum'), k / 10 | 0, k % 10, i); gl.uniform3fv(P.u('uBody'), c.liv.body); gl.uniform3fv(P.u('uAccent'), c.liv.accent); gl.uniform1f(P.u('uInside'), inside ? 1 + clamp((c.d || 0) + 20, 0, 40) / 100 : 0);
 }
-// 各車輪的座標；fn(i, 矩陣, 旋轉角)
-function eachWheel(c, M, fn) {
+const drawN = (m, n) => { gl.bindVertexArray(m.vao); gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.itype, 0, n); };
+// 四個車輪的矩陣送進 uInst：0～3 不轉（碟盤、卡鉗），4～7 會轉（胎、輪圈）
+const _wi = new Float32Array(128), _whub = M4.create();
+function sendWheels(c, M, P) {
   const wr = wreckOf(c);
   for (let w = 0; w < 4; w++) {
     const front = w < 2, sx = (w & 1) ? -1 : 1;
@@ -507,52 +514,47 @@ function eachWheel(c, M, fn) {
     if (wr > 0.5 && w === 0) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.24 * wr)); // 全毀時左前輪外傾、右後輪內傾
     if (wr > 0.5 && w === 3) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.12 * wr));
     if (sx < 0) M4.mul(_wm, _wm, M4.rotY(_t2, PI));
-    fn(w, (c.spin || 0) * sx);
+    M4.mul(_whub, _wm, M4.rotX(_t2, (c.spin || 0) * sx)); _wi.set(_wm, w * 16); _wi.set(_whub, 64 + w * 16);
+  }
+  gl.uniformMatrix4fv(P.u('uInst[0]'), false, _wi);
+}
+// 畫一串車。車身和零件是兩個著色器，所以先畫完全部車身、再畫全部零件，只切換一次
+function drawCarList(L, inside) {
+  const start = (c, P, mode) => { const M = CARM.models[c.model || 0]; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, inside); gl.uniform4f(P.u('uP'), mode, 0, c.brakeLight || 0, c.v || 0); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P); return M; };
+  let P = useProg(PROGS.car); if (inside) { bindTex(0, TEX.plate); bindTex(1, TEX.livery); }
+  for (const c of L) { c.lod = inside ? 3 : carLod(c); const M = start(c, P, 0); drawM(c.lod > 2 ? M.body : c.lod > 1 ? M.mid : M.low); }
+  P = useProg(PROGS.carkit);
+  for (const c of L) {
+    const lod = c.lod, M = start(c, P, 2), W = lod > 1 && c.ld < carNear() * 0.65 ? M.wheel : CARM.wheelLow;
+    drawPart(M.kit, lod > 0 ? 0 : M.kit.wing0, M.kit.count); // 遠車只畫尾翼
+    if (lod > 1) { // 內裝（可從車窗看到；車內視角共用，只差沒有車手）
+      gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
+      if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
+      drawM(inside ? CARM.cabin : CARM.cabinD);
+      if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
+    }
+    gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0); gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
+    sendWheels(c, M, P); const m = P.u('uMulti'); if (W.hub) { gl.uniform1i(m, 1); drawN(W.hub, 4); } gl.uniform1i(m, 5); drawN(W.spin, 4); gl.uniform1i(m, 0);
   }
 }
-const _whub = M4.create();
-function drawCar(c, P, shadow, inside) {
-  carMatrix(c, _cm);
-  const M = CARM.models[c.model || 0], lod = inside ? 2 : carLod(c); if (!shadow) c.lod = lod;
-  const use = (prog, mode) => { // 車身與零件是兩個著色器，各自要設定一次
-    if (!shadow) { P = useProg(prog); setCarUniforms(c, P, M, lod, inside); gl.uniform4f(P.u('uP'), mode, 0, c.brakeLight || 0, c.v || 0); }
-    gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P, true);
-  };
-  if (!shadow) { bindTex(0, TEX.plate); bindTex(1, TEX.livery); }
-  use(PROGS.car, 0); drawM(lod === 2 && (!shadow || c === GAME.player) ? M.body : M.low);
-  if (!shadow) use(PROGS.carkit, 2);
-  if (M.wing) drawM(M.wing);
-  if (lod > 0 && !shadow) drawM(M.kit);
-  if (lod === 2 && !shadow) { // 內裝（可從車窗看到；車內視角共用，只差沒有車手）
-    gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
-    if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
-    drawM(inside ? CARM.cabin : CARM.cabinD);
-    if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
-  }
-  gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0);
-  if (!shadow) gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
-  const W = lod === 2 && !shadow ? M.wheel : CARM.wheelLow;
-  eachWheel(c, M, (w, spin) => {
-    if (W.hub) { gl.uniformMatrix4fv(P.u('uModel'), false, _wm); drawM(W.hub); }
-    M4.mul(_whub, _wm, M4.rotX(_t2, spin)); gl.uniformMatrix4fv(P.u('uModel'), false, _whub); drawM(W.spin);
-  });
-}
-// 半透明層：接地陰影 → 輪圈旋轉模糊 → 車窗與燈殼（由遠到近）
+// 半透明層：接地陰影（全部一次畫）→ 輪圈旋轉模糊 → 車窗與燈殼（由遠到近）
 const _gl = [];
 function drawCarsGlass() {
   _gl.length = 0;
   for (const c of GAME.cars) { if (c === GAME.player && REN.cockpitOn) continue; if (!c.lod || !sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3.4)) continue; c.camD = (c.x - CAM.pos[0]) ** 2 + (c.z - CAM.pos[2]) ** 2; _gl.push(c); }
   if (!_gl.length) return; _gl.sort((a, b) => b.camD - a.camD);
-  const P = useProg(PROGS.carglass); bindTex(0, TEX.plate); bindTex(1, TEX.livery);
+  const P = useProg(PROGS.carglass), mu = P.u('uMulti'); bindTex(0, TEX.plate); bindTex(1, TEX.livery); gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0);
+  let n = 0; for (const c of _gl) { const lift = Math.abs(c.roll || 0) + (c.air ? 1 : 0); if (lift >= 0.35 || n > 7) continue; carMatrix(c, _cm); _wi.set(_cm, n * 16); _wi[n * 16 + 3] = 1 - lift * 2.5; _wi[n * 16 + 7] = CARM.models[c.model || 0].zw; n++; }
+  if (n) { gl.uniformMatrix4fv(P.u('uInst[0]'), false, _wi); gl.uniform4f(P.u('uP'), 8, 0, 0, 0); gl.uniform1i(mu, 1); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-3, -6); drawN(CARM.blob, n); gl.disable(gl.POLYGON_OFFSET_FILL); gl.uniform1i(mu, 0); }
+  gl.enable(gl.CULL_FACE);
   for (const c of _gl) {
-    const M = CARM.models[c.model || 0]; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, false); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P, true);
-    const lift = Math.abs(c.roll || 0) + (c.air ? 1 : 0); if (lift < 0.35) { gl.uniform4f(P.u('uP'), 8, 1 - lift * 2.5, 0, 0); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-3, -6); drawM(CARM.blob); gl.disable(gl.POLYGON_OFFSET_FILL); }
     if (c.lod < 2) continue;
-    gl.enable(gl.CULL_FACE); const bl = smooth(9, 24, Math.abs(c.v || 0));
-    if (bl > 0.02) { gl.uniform4f(P.u('uP'), 7, bl, 0, c.v); eachWheel(c, M, () => { gl.uniformMatrix4fv(P.u('uModel'), false, _wm); drawM(M.wheel.blur); }); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); }
+    const M = CARM.models[c.model || 0], bl = smooth(9, 24, Math.abs(c.v || 0)), B = c.lod > 2 ? M.body : M.mid; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, false); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P);
+    if (bl > 0.02 && c.ld < carNear() * 0.65) { gl.uniform4f(P.u('uP'), 7, bl, 0, c.v); sendWheels(c, M, P); gl.uniform1i(mu, 1); drawN(M.wheel.blur, 4); gl.uniform1i(mu, 0); }
     gl.uniform4f(P.u('uP'), 6, 0, 0, 0); drawM(M.glass);
-    gl.uniform4f(P.u('uP'), 5, 0, 0, 0); drawM(M.body); gl.disable(gl.CULL_FACE);
+    gl.uniform4f(P.u('uP'), 5, 0, 0, 0); drawPart(B, B.cab0, B.count);
   }
+  gl.disable(gl.CULL_FACE);
 }
 // 拋錨後站在車旁、雙手一攤的車主
 const _dr = M4.create(), _dj = M4.create(), _dk = M4.create(), _dl = M4.create(), _dt = M4.create(), _dtr = {};

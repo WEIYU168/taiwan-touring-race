@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-YETcu0U71Stkj77UYTD1xGuTuBCD3hvVePF4sf62/JA='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' ws: wss:; media-src 'self' blob: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mPKwThuDZ8x+A5+cytIf0dI4qsEtAh5yan9+OtRIvPU='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' ws: wss:; media-src 'self' blob: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#101214">
 <meta name="mobile-web-app-capable" content="yes">
@@ -296,10 +296,6 @@ function ridged(x, z, oct, seed = 0) {
   for (let i = 0; i < oct; i++) { const v = 1 - Math.abs(vnoise(x * f, z * f, seed + i * 31) * 2 - 1); s += a * v * v; n += a; a *= 0.5; f *= 2.1; }
   return s / n;
 }
-function noise1(x, seed = 0) {
-  const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f);
-  return lerp(hash2(i, 77, seed), hash2(i + 1, 77, seed), u);
-}
 
 // ───────────────────────── mat4 (column-major) ─────────────────────────
 const M4 = {
@@ -398,11 +394,6 @@ const M4 = {
     return o;
   }
 };
-const V3 = {
-  norm(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; v[0] /= l; v[1] /= l; v[2] /= l; return v; },
-  cross(a, b, o) { const x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0]; o[0] = x; o[1] = y; o[2] = z; return o; },
-  dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-};
 // frustum planes from viewProj (for sphere culling)
 function frustumPlanes(vp, out) {
   const p = out;
@@ -461,7 +452,7 @@ layout(std140) uniform Frame {
   vec4 uFog;      // x density, y falloff, z base height, w haze density
   vec4 uFogCol;   // rgb tint, w unused
   vec4 uShadowP;  // x texel0, y texel1, z radius0, w radius1
-  vec4 uMisc;     // x lod/alpha bias, y pass flag, z,w spare
+  vec4 uMisc;     // y 夜間亮燈程度，其餘未用
 };
 `;
 const GLSL_LIGHT = `
@@ -559,30 +550,52 @@ async function progsReady() {
 function useProg(P) { if (P.sh) checkProg(P); gl.useProgram(P.p); return P; }
 
 // generic VAO: attribs = [{loc,data,size,type?,norm?,div?,int?}], idx
-function mkVAO(attribs, idx, dyn) {
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const bufs = [];
-  for (const a of attribs) {
-    const b = a.buf || gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    if (a.data) gl.bufferData(gl.ARRAY_BUFFER, a.data, a.dyn ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
-    const type = a.type || gl.FLOAT;
-    gl.enableVertexAttribArray(a.loc);
-    gl.vertexAttribPointer(a.loc, a.size, type, !!a.norm, a.stride || 0, a.offset || 0);
-    if (a.div) gl.vertexAttribDivisor(a.loc, a.div);
-    bufs.push(b);
-  }
+// 各項頂點資料交錯排進同一個緩衝區。分成 3～6 份的話，顯示驅動程式每幀要登記的資料區多好幾倍，光登記就很耗處理器
+function interleave(attribs) {
+  let w = 0; const lay = attribs.map(a => { const type = a.type || gl.FLOAT, n = type === gl.FLOAT ? a.size : 1, L = { loc: a.loc, size: a.size, type, norm: !!a.norm, at: w, n }; w += n; return L; }); // 以 4 位元組為單位；位元組型的屬性一律 4 個一組
+  const nv = Math.floor(attribs[0].data.length / attribs[0].size), out = new Uint32Array(nv * w);
+  attribs.forEach((a, k) => { const n = lay[k].n, src = new Uint32Array(a.data.buffer, a.data.byteOffset, nv * n); for (let v = 0, p = lay[k].at, q = 0; v < nv; v++, p += w) for (let e = 0; e < n; e++) out[p + e] = src[q++]; });
+  return { data: out, nv, stride: w * 4, lay };
+}
+function bindLayout(I) { for (const L of I.lay) { gl.enableVertexAttribArray(L.loc); gl.vertexAttribPointer(L.loc, L.size, L.type, L.norm, I.stride, L.at * 4); } }
+function mkVAO(attribs, idx) {
+  const I = interleave(attribs), vao = gl.createVertexArray(), vb = gl.createBuffer();
+  gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, I.data, gl.STATIC_DRAW); bindLayout(I);
   let ib = null, itype = gl.UNSIGNED_SHORT, count = 0;
   if (idx) {
-    ib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-    itype = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    count = idx.length;
+    ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    itype = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT; count = idx.length;
   }
-  gl.bindVertexArray(null);
-  return { vao, bufs, ib, itype, count };
+  gl.bindVertexArray(null); I.data = null;
+  return { vao, vb, I, ib, itype, count };
+}
+// 併批：同一種格式的許多靜態模型放進同一個大緩衝區。畫的時候不必切換資料來源，相鄰的部分還會自動接成一次畫完。
+// add 的 groups 把索引分成幾類，同一類的排在一起；part.g ＝ 各類的 [起點, 數量, 起點, 數量…]
+class Arena {
+  constructor() { this.parts = []; this.nv = 0; this.ni = 0; }
+  add(attribs, groups) {
+    const p = { I: interleave(attribs), groups, base: this.nv, g: [], count: 0 };
+    for (const q of groups) p.count += q.length; this.nv += p.I.nv; this.ni += p.count; this.parts.push(p); return p;
+  }
+  build() {
+    if (!this.nv) return null;
+    const I = this.parts[0].I, big = this.nv > 65535, idx = big ? new Uint32Array(this.ni) : new Uint16Array(this.ni), vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, this.nv * I.stride, gl.STATIC_DRAW); bindLayout(I);
+    for (const p of this.parts) gl.bufferSubData(gl.ARRAY_BUFFER, p.base * I.stride, p.I.data);
+    let o = 0; for (let k = 0; k < this.parts[0].groups.length; k++) for (const p of this.parts) { const q = p.groups[k], b = p.base, n = q.length; p.g.push(o, n); for (let e = 0; e < n; e++) idx[o++] = q[e] + b; }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gl.bindVertexArray(null);
+    for (const p of this.parts) p.I = p.groups = null; I.data = null;
+    return { vao, vb, I, ib, itype: big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, count: o };
+  }
+}
+// 收集要畫的索引範圍（首尾相接的自動合併），再一次送出
+const _run = [];
+function runAdd(o, n) { const k = _run.length; if (!n) return; if (k && _run[k - 2] + _run[k - 1] === o) _run[k - 1] += n; else _run.push(o, n); }
+function runDraw(m) {
+  if (!_run.length) return;
+  const z = m.itype === gl.UNSIGNED_INT ? 4 : 2; gl.bindVertexArray(m.vao);
+  for (let k = 0; k < _run.length; k += 2) { gl.drawElements(gl.TRIANGLES, _run[k + 1], m.itype, _run[k] * z); REN.stats.tris += _run[k + 1] / 3; }
+  _run.length = 0;
 }
 
 // ───────────────────────── static mesh builder ─────────────────────────
@@ -592,6 +605,7 @@ class MB {
     this.p = new Float32Array(cap * 3); this.n = new Float32Array(cap * 3); this.t = new Float32Array(cap * 3);
     this.c = new Uint8Array(cap * 4); this.i = new Uint32Array(this.icap);
     this.nv = 0; this.ni = 0;
+    this.k = new Uint8Array(cap); this.g = 0;   // 每個三角形的分組：1＝封閉實體（背面看不到，可剔除）、2＝小零件（影子看不出來）
     this.cr = 255; this.cg = 255; this.cb = 255; this.ca = 255; this.layer = -1;
     this.m = null; this.tmp = [0, 0, 0];
   }
@@ -601,7 +615,8 @@ class MB {
     this.p = g(Float32Array, this.p, 3); this.n = g(Float32Array, this.n, 3); this.t = g(Float32Array, this.t, 3); this.c = g(Uint8Array, this.c, 4);
     this.cap = cap;
   }
-  _growI() { const a = new Uint32Array(this.icap * 2); a.set(this.i); this.i = a; this.icap *= 2; }
+  _growI() { const a = new Uint32Array(this.icap * 2); a.set(this.i); this.i = a; this.icap *= 2; const k = new Uint8Array(this.icap / 3 + 1); k.set(this.k); this.k = k; }
+  solid(small) { const m = this.m; return (m && m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0 ? 0 : 1) | (small ? 2 : 0); } // 鏡像過的座標正反面會對調，不剔除
   col(r, g, b, a = 1) { this.cr = sat(r) * 255 | 0; this.cg = sat(g) * 255 | 0; this.cb = sat(b) * 255 | 0; this.ca = sat(a) * 255 | 0; return this; }
   hex(h, a = 1) { return this.col((h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255, a); }
   lay(l) { this.layer = l; return this; }
@@ -620,8 +635,8 @@ class MB {
     this.c[k * 4] = this.cr; this.c[k * 4 + 1] = this.cg; this.c[k * 4 + 2] = this.cb; this.c[k * 4 + 3] = this.ca;
     return this.nv++;
   }
-  tri(a, b, c) { if (this.ni + 3 > this.icap) this._growI(); this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c; }
-  quad(a, b, c, d) { if (this.ni + 6 > this.icap) this._growI(); const i = this.i; i[this.ni++] = a; i[this.ni++] = b; i[this.ni++] = c; i[this.ni++] = a; i[this.ni++] = c; i[this.ni++] = d; }
+  tri(a, b, c) { if (this.ni + 3 > this.icap) this._growI(); this.k[this.ni / 3] = this.g; this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c; }
+  quad(a, b, c, d) { if (this.ni + 6 > this.icap) this._growI(); const i = this.i, t = this.ni / 3; this.k[t] = this.k[t + 1] = this.g; i[this.ni++] = a; i[this.ni++] = b; i[this.ni++] = c; i[this.ni++] = a; i[this.ni++] = c; i[this.ni++] = d; }
   // flat quad from 4 points (ccw seen from the normal side), uv rect
   q4(a, b, c, d, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
@@ -634,6 +649,8 @@ class MB {
   box(cx, cy, cz, hx, hy, hz, uvm = 0, faces = 63) {
     if (this.lo && (hx < 0.0085) + (hy < 0.0085) + (hz < 0.0085) > 1) return; // 簡化版不畫細鐵條
     const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+    // 六面都有才能省略背面；缺了幾面的盒子會看到內側，要雙面畫（faces 加 64＝缺的那幾面確定看不到，例如貼牆的一面）
+    this.g = this.solid(Math.max(hx, hy, hz) < 0.13 || (hx < 0.032) + (hy < 0.032) + (hz < 0.032) > 1) & ((faces & 63) === 63 || faces & 64 ? 3 : 2);
     const U = (w) => uvm ? w / uvm : 1;
     if (faces & 1) this.q4([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 0, 0, U(hz * 2), U(hy * 2)); // +X
     if (faces & 2) this.q4([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], 0, 0, U(hz * 2), U(hy * 2)); // -X
@@ -641,10 +658,12 @@ class MB {
     if (faces & 8) this.q4([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], 0, 0, U(hx * 2), U(hz * 2)); // -Y
     if (faces & 16) this.q4([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0, 0, U(hx * 2), U(hy * 2)); // +Z
     if (faces & 32) this.q4([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0, 0, U(hx * 2), U(hy * 2)); // -Z
+    this.g = 0;
   }
-  // cylinder / cone along Y from y0 to y1
+  // 沿 Y 軸的圓柱、圓錐。有頂蓋就省略背面；離地、會從下面看到的要加底蓋（capBot）
   cyl(cx, y0, cz, r0, r1, h, seg = 10, capTop = true, capBot = false, vScale = 1) {
     if (this.lo) seg = Math.max(4, Math.ceil(seg * 0.5));
+    this.g = capTop || r1 < 0.001 ? this.solid(Math.max(r0, r1) < 0.032 || Math.max(r0, r1, h) < 0.13) : 0;
     const base = this.nv; const sl = (r0 - r1) / h;
     for (let i = 0; i <= seg; i++) {
       const a = i / seg * TAU, c = Math.cos(a), s = Math.sin(a);
@@ -655,6 +674,7 @@ class MB {
     for (let i = 0; i < seg; i++) { const a = base + i * 2; this.quad(a, a + 1, a + 3, a + 2); }
     if (capTop && r1 > 0.001) { const c0 = this.v(cx, y0 + h, cz, 0, 1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) { const a = i / seg * TAU; this.v(cx + Math.cos(a) * r1, y0 + h, cz + Math.sin(a) * r1, 0, 1, 0, .5, .5); } for (let i = 0; i < seg; i++) this.tri(c0, b + i + 1, b + i); }
     if (capBot) { const c0 = this.v(cx, y0, cz, 0, -1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) { const a = i / seg * TAU; this.v(cx + Math.cos(a) * r0, y0, cz + Math.sin(a) * r0, 0, -1, 0, .5, .5); } for (let i = 0; i < seg; i++) this.tri(c0, b + i, b + i + 1); }
+    this.g = 0;
   }
   // surface of revolution around Y. profile = [[r,y],...] bottom→top
   lathe(cx, cy, cz, prof, seg = 16, sx = 1, sz = 1) {
@@ -680,7 +700,9 @@ class MB {
         this.v(cx + c * cp * rx, cy + sp * ry, cz + s * cp * rz, nx / l, ny / l, nz / l, i / seg, j / rings);
       }
     }
+    this.g = this.solid(Math.max(rx, ry, rz) < 0.13);
     for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) { const a = base + j * (seg + 1) + i; this.quad(a, a + seg + 1, a + seg + 2, a + 1); }
+    this.g = 0;
   }
   append(o) { // append another MB (already transformed)
     const base = this.nv;
@@ -689,6 +711,7 @@ class MB {
     this.p.set(o.p.subarray(0, o.nv * 3), this.nv * 3); this.n.set(o.n.subarray(0, o.nv * 3), this.nv * 3);
     this.t.set(o.t.subarray(0, o.nv * 3), this.nv * 3); this.c.set(o.c.subarray(0, o.nv * 4), this.nv * 4);
     for (let k = 0; k < o.ni; k++) this.i[this.ni + k] = o.i[k] + base;
+    this.k.set(o.k.subarray(0, o.ni / 3), this.ni / 3);
     this.nv += o.nv; this.ni += o.ni;
   }
   bounds() {
@@ -697,17 +720,30 @@ class MB {
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
     return { cx, cy, cz, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 };
   }
-  build() {
+  // 依分組重排三角形 →〔實體小零件｜實體｜雙面｜雙面小零件〕，畫面分「剔除背面」「雙面」兩段畫，陰影只畫中間兩段
+  _sort() {
+    const src = new Uint32Array(this.ni), cut = [0], nt = this.ni / 3; let o = 0;
+    for (const g of [3, 1, 0, 2]) { for (let t = 0; t < nt; t++) if (this.k[t] === g) { const b = t * 3; src[o] = this.i[b]; src[o + 1] = this.i[b + 1]; src[o + 2] = this.i[b + 2]; o += 3; } cut.push(o); }
+    return { src, cut };
+  }
+  _attr(small) {
+    const nv = this.nv, n = this.n; let q = null;
+    if (small) { q = new Int8Array(nv * 4); for (let v = 0; v < nv; v++) { q[v * 4] = Math.round(n[v * 3] * 127); q[v * 4 + 1] = Math.round(n[v * 3 + 1] * 127); q[v * 4 + 2] = Math.round(n[v * 3 + 2] * 127); } }
+    return [{ loc: 0, data: this.p.subarray(0, nv * 3), size: 3 }, small ? { loc: 1, data: q, size: 4, type: gl.BYTE, norm: true } : { loc: 1, data: n.subarray(0, nv * 3), size: 3 },
+      { loc: 2, data: this.t.subarray(0, nv * 3), size: 3 }, { loc: 3, data: this.c.subarray(0, nv * 4), size: 4, type: gl.UNSIGNED_BYTE, norm: true }];
+  }
+  // sorted：靜態場景用（分組排序、法線壓成位元組）
+  build(sorted) {
     if (!this.nv) return null;
-    const idx = this.nv < 65536 ? new Uint16Array(this.i.subarray(0, this.ni)) : this.i.slice(0, this.ni);
-    const m = mkVAO([
-      { loc: 0, data: this.p.subarray(0, this.nv * 3), size: 3 },
-      { loc: 1, data: this.n.subarray(0, this.nv * 3), size: 3 },
-      { loc: 2, data: this.t.subarray(0, this.nv * 3), size: 3 },
-      { loc: 3, data: this.c.subarray(0, this.nv * 4), size: 4, type: gl.UNSIGNED_BYTE, norm: true }
-    ], idx);
-    Object.assign(m, this.bounds());
+    const q = sorted ? this._sort() : null, src = q ? q.src : this.i.subarray(0, this.ni);
+    const m = mkVAO(this._attr(sorted), this.nv < 65536 ? new Uint16Array(src) : new Uint32Array(src));
+    Object.assign(m, this.bounds()); m.cut = q && q.cut;
     return m;
+  }
+  // 併入大緩衝區（Arena），分組同上
+  pack(ar) {
+    if (!this.nv) return null;
+    const { src, cut } = this._sort(); return Object.assign(ar.add(this._attr(true), [0, 1, 2, 3].map(k => src.subarray(cut[k], cut[k + 1]))), this.bounds());
   }
 }
 
@@ -756,10 +792,11 @@ function texArray(layers, w, h, o = {}) {
 }
 function bindTex(unit, tex, target) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target || gl.TEXTURE_2D, tex); }
 
-function mkColorTex(w, h, hdr, linear = true, alpha = false) {
+function mkColorTex(w, h, hdr, linear = true, alpha = false, mono = false) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  if (hdr && CAPS.floatRT && !alpha) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, w, h, 0, gl.RGB, gl.HALF_FLOAT, null);
+  if (mono) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+  else if (hdr && CAPS.floatRT && !alpha) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, w, h, 0, gl.RGB, gl.HALF_FLOAT, null);
   else if (hdr && CAPS.halfRT) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
   else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST);
@@ -771,7 +808,7 @@ function mkColorTex(w, h, hdr, linear = true, alpha = false) {
 function mkFBO(w, h, o = {}) {
   const f = { w, h, fb: gl.createFramebuffer(), tex: null, depth: null };
   gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
-  f.tex = mkColorTex(w, h, o.hdr !== false, true, !!o.a);
+  f.tex = mkColorTex(w, h, o.hdr !== false, true, !!o.a, !!o.mono);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex, 0);
   if (o.depthTex) { // 可取樣的深度貼圖（SSAO、光束遮罩用）
     f.dtex = gl.createTexture();
@@ -789,34 +826,17 @@ function mkFBO(w, h, o = {}) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return f;
 }
-function mkMSAAFBO(w, h, samples) {
-  const f = { w, h, fb: gl.createFramebuffer() }, fmt = CAPS.floatRT ? gl.R11F_G11F_B10F : CAPS.halfRT ? gl.RGBA16F : gl.RGBA8, av = [...(gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES) || [])].filter(n => n <= samples);
-  samples = av.length ? Math.max(...av) : 0;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
-  f.color = gl.createRenderbuffer();
-  gl.bindRenderbuffer(gl.RENDERBUFFER, f.color);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt, w, h);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, f.color);
-  f.depth = gl.createRenderbuffer();
-  gl.bindRenderbuffer(gl.RENDERBUFFER, f.depth);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, f.depth);
-  f.ok = samples > 1 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return f;
-}
 function delFBO(f) {
   if (!f) return;
   gl.deleteFramebuffer(f.fb);
   if (f.tex) gl.deleteTexture(f.tex);
   if (f.dtex) gl.deleteTexture(f.dtex);
   if (f.depth) gl.deleteRenderbuffer(f.depth);
-  if (f.color) gl.deleteRenderbuffer(f.color);
 }
-function mkShadowMap(size) {
-  const s = { size, fb: gl.createFramebuffer(), tex: gl.createTexture() };
+function mkShadowMap(size, sizeY = size) {
+  const s = { size, sizeY, fb: gl.createFramebuffer(), tex: gl.createTexture() };
   gl.bindTexture(gl.TEXTURE_2D, s.tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, sizeY, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -1170,7 +1190,6 @@ function gridMesh(x0, z0, cell, nx, nz, hAt, attr, skirt) { // 中景／遠景�
 }
 
 function buildTerrainMeshes() {
-  TERRAIN.chunks = [];
   const cell = TG.cell, C = TG.chunk, nx = TG.nx, nz = TG.nz, V = C + 1;
   // 共享索引（含裙邊）
   const mkIdx = (st) => {
@@ -1185,9 +1204,17 @@ function buildTerrainMeshes() {
     }
     return new Uint16Array(idx);
   };
-  const i1 = mkIdx(1), i2 = mkIdx(2), i4 = mkIdx(4);
-  const mkIB = d => { const b = gl.createBuffer(); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); return { b, n: d.length }; };
-  TERRAIN.ibs = [mkIB(i1), mkIB(i2), mkIB(i4)];
+  // 每 GN 塊地形合成一組，共用同一份頂點緩衝區；索引（三種疏密 × GN 塊）所有組共用
+  const nvert = V * V + 4 * V, GN = Math.floor(65535 / nvert), pat = [mkIdx(1), mkIdx(2), mkIdx(4)], ix = new Uint16Array(GN * (pat[0].length + pat[1].length + pat[2].length)); let io = 0;
+  TERRAIN.lod = pat.map(p => { const o = io; for (let j = 0; j < GN; j++) for (let k = 0; k < p.length; k++) ix[io++] = p[k] + j * nvert; return { o, n: p.length }; });
+  TERRAIN.ib = gl.createBuffer(); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, TERRAIN.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+  TERRAIN.groups = []; let grp = [];
+  const flush = () => {
+    if (!grp.length) return;
+    const vao = gl.createVertexArray(), vb = gl.createBuffer(), I = grp[0].I; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, grp.length * nvert * I.stride, gl.STATIC_DRAW); bindLayout(I);
+    grp.forEach((c, j) => { gl.bufferSubData(gl.ARRAY_BUFFER, j * nvert * I.stride, c.I.data); c.j = j; }); for (const c of grp) c.I = null;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, TERRAIN.ib); gl.bindVertexArray(null); TERRAIN.groups.push({ vao, chunks: grp }); grp = [];
+  };
   // render heights (下挖路肩帶)
   const HR = new Float32Array(nx * nz);
   const tr = {};
@@ -1197,7 +1224,6 @@ function buildTerrainMeshes() {
     HR[o] = h;
   }
   TG.HR = HR;
-  const nvert = V * V + 4 * V;
   for (let cz = 0; cz < (nz - 1) / C; cz++) for (let cx = 0; cx < (nx - 1) / C; cx++) {
     let minD = 1e9;
     for (let z = 0; z <= C; z += 4) for (let x = 0; x <= C; x += 4) minD = Math.min(minD, Math.abs(TG.D[(cz * C + z) * nx + cx * C + x]));
@@ -1226,12 +1252,13 @@ function buildTerrainMeshes() {
       for (let j = 0; j < 4; j++) { Nn[k * 4 + j] = Nn[src * 4 + j]; M0[k * 4 + j] = M0[src * 4 + j]; M1[k * 4 + j] = M1[src * 4 + j]; M2[k * 4 + j] = M2[src * 4 + j]; }
     };
     for (let i = 0; i <= C; i++) { sk(0, i, i); sk(1, i, C * V + i); sk(2, i, i * V); sk(3, i, i * V + C); }
-    const m = mkVAO([{ loc: 0, data: P, size: 3 }, { loc: 1, data: Nn, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
-    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], null);
+    const m = { I: interleave([{ loc: 0, data: P, size: 3 }, { loc: 1, data: Nn, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
+    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }]) };
     m.cx = TG.x0 + (cx + 0.5) * C * cell; m.cz = TG.z0 + (cz + 0.5) * C * cell; m.cy = (y0 + y1) / 2;
     m.r = Math.hypot(C * cell * 0.71, (y1 - y0) / 2 + 12);
-    TERRAIN.chunks.push(m);
+    grp.push(m); if (grp.length === GN) flush();
   }
+  flush();
   buildBackTerrain();
   buildSeaMap();
 }
@@ -1627,7 +1654,7 @@ function buildLeafTex() {
 }
 
 // ───────────────────────── 建物、標誌貼圖 ─────────────────────────
-const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TILE_G: 5, CORR: 6, STEEL: 7, DOOR: 8, FRIEZE: 9, STONE: 10, GLASS: 11, WIN: 12, CHEV: 13, SPEED: 14, WARN: 15, SHIELD: 16, KM0: 17, KM1: 18, DIR: 19, BROWN: 20, PLAQUE: 21, SHOPSIGN: 22, INFO: 23, BROWN2: 28, WARN3: 30, ARROWB: 31, TMA: 32, ROADWORK: 33, BANNER2: 29, BANNER: 24, LIGHT: 25, WARN2: 26, TILEWALL: 27, KSIGN: 34, LSIGN: 35, SHOPO: 36, FACADE2: 37, GATEPL: 38, BOARD: 39, TYRE: 40, CANVAS: 41, WOOD: 42 };
+const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TYRE: 5, CORR: 6, STEEL: 7, DOOR: 8, FRIEZE: 9, STONE: 10, GLASS: 11, CANVAS: 12, CHEV: 13, SPEED: 14, WARN: 15, SHIELD: 16, KM0: 17, KM1: 18, DIR: 19, BROWN: 20, PLAQUE: 21, SHOPSIGN: 22, INFO: 23, BROWN2: 28, WARN3: 30, ARROWB: 31, TMA: 32, ROADWORK: 33, BANNER2: 29, BANNER: 24, LIGHT: 25, WARN2: 26, WOOD: 27, KSIGN: 34, LSIGN: 35, SHOPO: 36, FACADE2: 37, GATEPL: 38, BOARD: 39 };
 function buildPropTex() {
   const S = 512, L = [], R = mulberry32(4242);
   const C = () => { const c = mkCanvas(S); return [c, c.getContext('2d')]; };
@@ -1664,11 +1691,7 @@ function buildPropTex() {
   for (let k = 0; k < 16; k++) { const g = x.createLinearGradient(k * 32, 0, k * 32 + 32, 0); g.addColorStop(0, '#6e2c0c'); g.addColorStop(0.3, '#d9701f'); g.addColorStop(0.5, '#f2a03c'); g.addColorStop(0.75, '#c85e1a'); g.addColorStop(1, '#6e2c0c'); x.fillStyle = g; x.fillRect(k * 32, 0, 32, S); }
   for (let y = 0; y < S; y += 64) { x.fillStyle = 'rgba(40,14,4,0.45)'; x.fillRect(0, y, S, 5); x.fillStyle = 'rgba(255,220,150,0.25)'; x.fillRect(0, y + 5, S, 3); }
   noiseOver(x, 0.05, 2500); L.push(c);
-  // 5 灰黑板瓦
-  [c, x] = C(); x.fillStyle = '#3d3c3b'; x.fillRect(0, 0, S, S);
-  for (let k = 0; k < 16; k++) { const g = x.createLinearGradient(k * 32, 0, k * 32 + 32, 0); g.addColorStop(0, '#1c1b1b'); g.addColorStop(0.4, '#55524f'); g.addColorStop(0.6, '#6b6763'); g.addColorStop(1, '#1c1b1b'); x.fillStyle = g; x.fillRect(k * 32, 0, 32, S); }
-  for (let y = 0; y < S; y += 48) { x.fillStyle = 'rgba(0,0,0,0.5)'; x.fillRect(0, y, S, 4); }
-  noiseOver(x, 0.08, 5000); L.push(c);
+  L.push(null); // 5 輪胎牆（最後補上）
   // 6 浪板（白，頂點色上色）
   [c, x] = C(); for (let k = 0; k < 32; k++) { const g = x.createLinearGradient(k * 16, 0, k * 16 + 16, 0); g.addColorStop(0, '#a8a8a8'); g.addColorStop(0.5, '#ffffff'); g.addColorStop(1, '#a8a8a8'); x.fillStyle = g; x.fillRect(k * 16, 0, 16, S); }
   streaks(x, 30, 0.22); L.push(c);
@@ -1686,8 +1709,7 @@ function buildPropTex() {
   // 11 玻璃帷幕
   [c, x] = C(); x.fillStyle = '#e8e8e4'; x.fillRect(0, 0, S, S);
   for (let r = 0; r < 2; r++) for (let k = 0; k < 2; k++) { const g = x.createLinearGradient(0, r * 256, 0, r * 256 + 256); g.addColorStop(0, '#7fa3b8'); g.addColorStop(1, '#263842'); x.fillStyle = g; x.fillRect(k * 256 + 12, r * 256 + 12, 232, 232); x.fillStyle = 'rgba(255,255,255,0.16)'; x.beginPath(); x.moveTo(k * 256 + 40, r * 256 + 12); x.lineTo(k * 256 + 130, r * 256 + 12); x.lineTo(k * 256 + 60, r * 256 + 244); x.lineTo(k * 256 + 12, r * 256 + 244); x.fill(); } L.push(c);
-  // 12 單窗（農舍）
-  [c, x] = C(); x.fillStyle = '#ebe7dc'; x.fillRect(0, 0, S, S); x.fillStyle = '#6b6f6e'; x.fillRect(140, 120, 232, 220); { const g = x.createLinearGradient(0, 130, 0, 330); g.addColorStop(0, '#506a78'); g.addColorStop(1, '#1e2a30'); x.fillStyle = g; x.fillRect(150, 130, 212, 200); } x.fillStyle = '#c8cac8'; x.fillRect(252, 130, 8, 200); streaks(x, 12, 0.16); noiseOver(x, 0.05, 2500); L.push(c);
+  L.push(null); // 12 帆布棚（最後補上）
   // 13 彎道導標（黃底黑箭）
   [c, x] = C(); x.fillStyle = '#f6c40e'; x.fillRect(0, 0, S, S); x.fillStyle = '#111'; x.beginPath(); x.moveTo(120, 40); x.lineTo(250, 40); x.lineTo(400, 256); x.lineTo(250, 472); x.lineTo(120, 472); x.lineTo(270, 256); x.fill(); x.strokeStyle = '#111'; x.lineWidth = 14; x.strokeRect(7, 7, S - 14, S - 14); L.push(c);
   // 14 速限（左 40、右 50）
@@ -1731,8 +1753,7 @@ function buildPropTex() {
   // 26 警告標誌 2（左：險降坡；右：岔路）
   [c, x] = C(); x.clearRect(0, 0, S, S); for (let k = 0; k < 2; k++) { const ox = k * 256; x.fillStyle = '#d6221f'; x.beginPath(); x.moveTo(ox + 128, 140); x.lineTo(ox + 250, 356); x.lineTo(ox + 6, 356); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(ox + 128, 182); x.lineTo(ox + 214, 336); x.lineTo(ox + 42, 336); x.fill(); x.fillStyle = '#111';
     if (!k) { x.beginPath(); x.moveTo(ox + 78, 326); x.lineTo(ox + 178, 326); x.lineTo(ox + 78, 268); x.fill(); } else { x.fillRect(ox + 120, 236, 16, 92); x.fillRect(ox + 88, 276, 80, 14); } } L.push(c);
-  // 27 外牆二丁掛磚（暖色）
-  [c, x] = C(); x.fillStyle = '#cfc8b8'; x.fillRect(0, 0, S, S); for (let r = 0; r < 32; r++) for (let k = -1; k < 8; k++) { const g = 0.86 + R() * 0.2; x.fillStyle = rgb(226 * g, 214 * g, 190 * g); x.fillRect(k * 64 + (r % 2) * 32 + 1, r * 16 + 1, 62, 14); } streaks(x, 18, 0.12); L.push(c);
+  L.push(null); // 27 仿木（最後補上）
   // 28 觀光指示 2（墾丁、大鵬灣）
   [c, x] = C(); x.clearRect(0, 0, S, S);
   ['南灣', '墾丁大街', '船帆石', '鵝鑾鼻燈塔', '龍磐公園', '風吹砂', '鵬灣跨海大橋', '大鵬灣國際賽車場'].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 128; x.fillStyle = '#6b3f1d'; x.beginPath(); x.roundRect(ox + 6, oy + 14, 244, 100, 10); x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 4; x.beginPath(); x.roundRect(ox + 13, oy + 21, 230, 86, 7); x.stroke(); text(x, d, ox + 128, oy + 66, 30, '#fff', '700', 'center', 214); }); L.push(c);
@@ -1781,14 +1802,14 @@ function buildPropTex() {
   ['墾丁國家公園', '鵝鑾鼻', '大鵬灣', '139'].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 256; x.fillStyle = '#173f7c'; x.fillRect(ox + 4, oy + 86, 248, 84); x.strokeStyle = '#e8c04a'; x.lineWidth = 7; x.strokeRect(ox + 9, oy + 91, 238, 74); text(x, d, ox + 128, oy + 131, d.length > 4 ? 38 : 52, '#f7dc7a', '800', 'center', 220); }); L.push(c);
   // 39 賽道看板（2×4，通用字樣）
   [c, x] = C(); [['TAIWAN TOURING CUP', '#0b6b3a', '#fff'], ['大鵬灣國際賽車場', '#c8181c', '#fff'], ['SPEED  FORMOSA', '#101216', '#f6c40e'], ['139 RIDGE RACING', '#f4f4f0', '#0b3f8a'], ['南台灣賽車節', '#0e5ea8', '#fff'], ['APEX', '#f6c40e', '#111'], ['安全第一 SAFETY', '#f4f4f0', '#c8181c'], ['PIT LANE', '#22262c', '#7fd6ff']].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 128; x.fillStyle = d[1]; x.fillRect(ox, oy, 256, 128); x.fillStyle = d[2]; x.globalAlpha = 0.9; x.beginPath(); x.moveTo(ox, oy + 104); x.lineTo(ox + 256, oy + 88); x.lineTo(ox + 256, oy + 98); x.lineTo(ox, oy + 116); x.fill(); x.globalAlpha = 1; text(x, d[0], ox + 128, oy + 52, 34, d[2], '800', 'center', 232); }); noiseOver(x, 0.03, 1200); L.push(c);
-  // 40 輪胎牆
+  // 5 輪胎牆
   [c, x] = C(); x.fillStyle = '#0c0c0d'; x.fillRect(0, 0, S, S);
   for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) { const ox = k * 128, oy = r * 128, paint = r === 1 ? '#d8d6d0' : r === 2 ? '#b8201c' : '#26272a'; const g = x.createLinearGradient(ox, 0, ox + 128, 0); g.addColorStop(0, '#050505'); g.addColorStop(0.5, paint); g.addColorStop(1, '#050505'); x.fillStyle = g; x.beginPath(); x.roundRect(ox + 3, oy + 6, 122, 116, 34); x.fill(); x.fillStyle = 'rgba(0,0,0,0.5)'; for (let q = 0; q < 6; q++) x.fillRect(ox + 8, oy + 28 + q * 13, 112, 3); }
-  noiseOver(x, 0.08, 3500); L.push(c);
-  // 41 帆布棚（白底直條，條紋由頂點色上色）
-  [c, x] = C(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); for (let k = 0; k < 8; k += 2) { x.fillStyle = '#5c5c5c'; x.fillRect(k * 64, 0, 64, S); } streaks(x, 12, 0.12); noiseOver(x, 0.04, 2000); L.push(c);
-  // 42 仿木（水泥仿木欄杆、木棧道）
-  [c, x] = C(); x.fillStyle = '#86684a'; x.fillRect(0, 0, S, S); for (let i = 0; i < 420; i++) { const b = 0.55 + R() * 0.6; x.fillStyle = `rgba(${120 * b | 0},${90 * b | 0},${62 * b | 0},0.35)`; x.fillRect(0, R() * S, S, 1 + R() * 5); } for (let k = 0; k < 8; k++) { x.fillStyle = 'rgba(20,12,6,0.5)'; x.fillRect(0, k * 64, S, 4); } L.push(c);
+  noiseOver(x, 0.08, 3500); L[5] = c;
+  // 12 帆布棚（白底直條，條紋由頂點色上色）
+  [c, x] = C(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); for (let k = 0; k < 8; k += 2) { x.fillStyle = '#5c5c5c'; x.fillRect(k * 64, 0, 64, S); } streaks(x, 12, 0.12); noiseOver(x, 0.04, 2000); L[12] = c;
+  // 27 仿木（水泥仿木欄杆、木棧道）
+  [c, x] = C(); x.fillStyle = '#86684a'; x.fillRect(0, 0, S, S); for (let i = 0; i < 420; i++) { const b = 0.55 + R() * 0.6; x.fillStyle = `rgba(${120 * b | 0},${90 * b | 0},${62 * b | 0},0.35)`; x.fillRect(0, R() * S, S, 1 + R() * 5); } for (let k = 0; k < 8; k++) { x.fillStyle = 'rgba(20,12,6,0.5)'; x.fillRect(0, k * 64, S, 4); } L[27] = c;
   TEX.prop = texArray(L, S, S, { flipV: true }); // 翻正：否則牌樓匾額、路牌、橫幅、店招的字全是倒的
 }
 
@@ -1836,7 +1857,7 @@ function roadFlags(i) {
 }
 
 function buildRoad() {
-  ROAD.chunks = [];
+  ROAD.chunks = []; const aRoad = new Arena(), aSh = new Arena();
   const CH = ROAD.CH, tr = {};
   const nSh = SH_OFF.length;
   for (let c0 = 0; c0 < TR.n - 1; c0 += CH) {
@@ -1857,7 +1878,7 @@ function buildRoad() {
     }
     const idx = new Uint16Array((ns - 1) * (NU - 1) * 6); let q = 0;
     for (let j = 0; j < ns - 1; j++) for (let k = 0; k < NU - 1; k++) { const a = j * NU + k; idx[q++] = a; idx[q++] = a + NU; idx[q++] = a + NU + 1; idx[q++] = a; idx[q++] = a + NU + 1; idx[q++] = a + 1; }
-    const road = mkVAO([{ loc: 0, data: P, size: 3 }, { loc: 1, data: N, size: 3 }, { loc: 2, data: U, size: 4 }, { loc: 3, data: X, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], idx);
+    const road = aRoad.add([{ loc: 0, data: P, size: 3 }, { loc: 1, data: N, size: 3 }, { loc: 2, data: U, size: 4 }, { loc: 3, data: X, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], [idx]);
     // ── 路肩（兩側）
     const nv = ns * nSh * 2, SP = new Float32Array(nv * 3), SN = new Int8Array(nv * 4), M0 = new Uint8Array(nv * 4), M1 = new Uint8Array(nv * 4), M2 = new Uint8Array(nv * 4);
     for (let side = 0; side < 2; side++) {
@@ -1900,11 +1921,12 @@ function buildRoad() {
       for (let j = 0; j < ns - 1; j++) for (let k = 0; k < nSh - 1; k++) { const a = base + j * nSh + k, b = a + nSh;
         if (side === 0) { sidx[q++] = a; sidx[q++] = b; sidx[q++] = b + 1; sidx[q++] = a; sidx[q++] = b + 1; sidx[q++] = a + 1; }
         else { sidx[q++] = a; sidx[q++] = b + 1; sidx[q++] = b; sidx[q++] = a; sidx[q++] = a + 1; sidx[q++] = b + 1; } } }
-    const sh = mkVAO([{ loc: 0, data: SP, size: 3 }, { loc: 1, data: SN, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
-    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], sidx);
+    const sh = aSh.add([{ loc: 0, data: SP, size: 3 }, { loc: 1, data: SN, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
+    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], [sidx]);
     const im = (c0 + c1) >> 1;
     ROAD.chunks.push({ road, sh, cx: TR.x[im], cy: TR.y[im], cz: TR.z[im], r: CH * DS * 0.5 + 30, i0: c0, i1: c1 });
   }
+  ROAD.mRoad = aRoad.build(); ROAD.mSh = aSh.build();
   buildSideRoads();
   buildDecals();
 }
@@ -2279,13 +2301,13 @@ function drawSky(cam) {
 // ==== 08_render.js ====
 // ───────────────────────── 繪製管線 ─────────────────────────
 const QUALITY = {
-  min: { aniso: 1, detail: [12, 55], name: '省電', scale: 0.5, sh0: 1024, sh1: 0, msaa: 0, treeNear: 28, treeMid: 72, treeFar: 250, grass: 1, cov: 0.3, crop: 110, farEvery: 0, terr: 1400, bloom: false, sh0Every: 2 },
-  low: { aniso: 2, detail: [20, 95], name: '流暢', sh0Every: 2, scale: 0.62, sh0: 1024, sh1: 0, msaa: 0, treeNear: 42, treeMid: 105, treeFar: 380, grass: 55, cov: 0.45, crop: 140, farEvery: 0, terr: 1800, rays: true },
-  med: { aniso: 4, detail: [32, 145], name: '標準', scale: 0.82, sh0: 2048, sh1: 1024, msaa: 0, treeNear: 60, treeMid: 150, treeFar: 600, grass: 85, cov: 0.7, crop: 200, farEvery: 3, terr: 2600, ao: true, rays: true },
-  high: { aniso: 4, detail: [45, 190], name: '精緻', scale: 1.0, sh0: 2048, sh1: 2048, msaa: 4, treeNear: 80, treeMid: 190, treeFar: 820, grass: 120, cov: 1, crop: 240, farEvery: 2, terr: 3400, ao: true, rays: true }
+  min: { aniso: 1, detail: [9, 50], name: '省電', scale: 0.5, sh0: 1024, sh1: 0, treeNear: 28, treeMid: 72, treeFar: 250, grass: 1, cov: 0.3, crop: 110, terr: 1400, bloom: false },
+  low: { aniso: 2, detail: [15, 90], name: '流暢', scale: 0.62, sh0: 1024, sh1: 0, treeNear: 42, treeMid: 105, treeFar: 380, grass: 55, cov: 0.45, crop: 140, terr: 1800, rays: true },
+  med: { aniso: 4, detail: [22, 130], name: '標準', scale: 0.82, sh0: 2048, sh1: 1024, treeNear: 60, treeMid: 150, treeFar: 600, grass: 85, cov: 0.7, crop: 200, terr: 2600, ao: true, rays: true },
+  high: { aniso: 4, detail: [28, 170], name: '精緻', scale: 1.0, sh0: 2048, sh1: 2048, treeNear: 80, treeMid: 190, treeFar: 820, grass: 120, cov: 1, crop: 240, terr: 3400, ao: true, rays: true }
 };
-const REN = { q: QUALITY.med, qkey: 'med', w: 0, h: 0, scale: 1, frame: 0, ubo: null, uboData: new Float32Array(84), sh: [null, null], shM: [M4.create(), M4.create()], shVP: [M4.create(), M4.create()], shC: [[0, 0, 0, 1], [0, 0, 0, 1]], bloom: [], lightsOn: 0, motion: 0, stats: { draws: 0, tris: 0 } };
-const SCENE = { shadow: [], opaque: [], blend: [], cockpit: [] };
+const REN = { q: QUALITY.med, qkey: 'med', w: 0, h: 0, vw: 0, vh: 0, scale: 1, maxPx: 2560 * 1440, frame: 0, ubo: null, uboData: new Float32Array(84), sh: [], shM: [0, 1, 2, 3].map(M4.create), shVP: [0, 1, 2, 3].map(M4.create), shC: [0, 1, 2, 3].map(() => [0, 0, 0, 1]), shK: 0, last: [0, 0, 0, 0, 0], bloom: [], lightsOn: 0, motion: 0, stats: { draws: 0, tris: 0 } };
+const SCENE = { shadow: [], moving: [], opaque: [], blend: [], cockpit: [] }; // shadow：不會動的影子、moving：車影
 const CAM = { pos: [0, 0, 0], view: M4.create(), proj: M4.create(), vp: M4.create(), r: [1, 0, 0], u: [0, 1, 0], f: [0, 0, 1], fov: 60 * DEG, near: 0.4, far: 32000, tanX: 1, tanY: 1, planes: new Float32Array(24), time: 0 };
 
 const STATIC_VS = GLSL_HEAD + `
@@ -2300,7 +2322,7 @@ void main(){
   float m = vCol.a;
   float glass = 0.;
   if(vUV.z > -.5){ vec4 t = texture(uTex0, vUV); if(t.a < .45) discard; base *= t.rgb;
-    float lum = dot(t.rgb, vec3(.3,.5,.2)); glass = (vUV.z > .5 && vUV.z < 2.5 || abs(vUV.z-11.) < .5 || abs(vUV.z-12.) < .5) ? smoothstep(.16,.05,lum)*step(t.r, t.b) : 0.; }
+    float lum = dot(t.rgb, vec3(.3,.5,.2)); glass = (vUV.z > .5 && vUV.z < 2.5 || abs(vUV.z-11.) < .5) ? smoothstep(.16,.05,lum)*step(t.r, t.b) : 0.; }
   vec3 n = normalize(vN); if(!gl_FrontFacing) n = -n;
   vec3 V = normalize(uCam.xyz - vW);
   float ndl = max(dot(n, uSun.xyz), 0.);
@@ -2337,24 +2359,33 @@ precision mediump float; void main(){}`;
 const STATIC_SH_VS = GLSL_HEAD + `layout(location=0) in vec3 aPos; void main(){ gl_Position = uViewProj * vec4(aPos, 1.); }`;
 
 const POST_DOWN_FS = `#version 300 es
-precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; uniform vec2 uTexel; uniform float uThr;
+precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; uniform vec2 uTexel, uK; uniform float uThr;
 void main(){
-  vec3 c = texture(uTex0, vUV + uTexel*vec2(-1.,-1.)).rgb + texture(uTex0, vUV + uTexel*vec2(1.,-1.)).rgb + texture(uTex0, vUV + uTexel*vec2(-1.,1.)).rgb + texture(uTex0, vUV + uTexel*vec2(1.,1.)).rgb;
+  vec2 p = vUV*uK, m = uK - uTexel*.5, a = p - uTexel, b = min(p + uTexel, m); a = min(a, m);
+  vec3 c = texture(uTex0, a).rgb + texture(uTex0, vec2(b.x, a.y)).rgb + texture(uTex0, vec2(a.x, b.y)).rgb + texture(uTex0, b).rgb;
   c *= .25;
   if(uThr > 0.){ c = clamp(c, vec3(0.), vec3(40.)); float l = max(c.r, max(c.g, c.b)); float k = max(l - uThr, 0.); k = k*k/(k + .6); c *= k/max(l, 1e-4); }
   oCol = vec4(c, 1.);
 }`;
 const POST_UP_FS = `#version 300 es
-precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; uniform vec2 uTexel;
+precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; uniform vec2 uTexel, uK; uniform float uW;
 void main(){
-  vec3 c = texture(uTex0, vUV + uTexel*vec2(-.5,-.5)).rgb + texture(uTex0, vUV + uTexel*vec2(.5,-.5)).rgb + texture(uTex0, vUV + uTexel*vec2(-.5,.5)).rgb + texture(uTex0, vUV + uTexel*vec2(.5,.5)).rgb;
-  oCol = vec4(c*.25, 1.);
+  vec2 p = vUV*uK, m = uK - uTexel*.5, a = min(p - uTexel*.5, m), b = min(p + uTexel*.5, m);
+  vec3 c = texture(uTex0, a).rgb + texture(uTex0, vec2(b.x, a.y)).rgb + texture(uTex0, vec2(a.x, b.y)).rgb + texture(uTex0, b).rgb;
+  oCol = vec4(c*.25*uW, 1.);
+}`;
+// 遮蔽的雜點在半解析度就平均掉（4×4 個點），最後合成時每個像素只要取樣一次
+const POST_AOB_FS = `#version 300 es
+precision highp float; in vec2 vUV; out vec4 oCol; uniform sampler2D uTex0; uniform vec2 uTexel, uK;
+void main(){
+  vec2 p = vUV*uK, m = uK - uTexel*.5, a = min(p - uTexel*.5, m), b = min(p + uTexel*1.5, m);
+  oCol = vec4((texture(uTex0, a).r + texture(uTex0, vec2(b.x, a.y)).r + texture(uTex0, vec2(a.x, b.y)).r + texture(uTex0, b).r)*.25);
 }`;
 // 螢幕空間環境光遮蔽（半解析度）。平面的 1/z 在螢幕上是線性的，所以由左右、上下鄰點的 1/z 直接求出表面法線
 const POST_AO_FS = `#version 300 es
 precision highp float; in vec2 vUV; out vec4 oCol;
-uniform highp sampler2D uTex1; uniform vec4 uProj; uniform vec2 uTexel;
-float iz(vec2 uv){ return mix(uProj.z, uProj.w, textureLod(uTex1, uv, 0.).r); } // 深度值換算成 1/z（uProj.zw＝1/近、1/遠）
+uniform highp sampler2D uTex1; uniform vec4 uProj; uniform vec2 uTexel, uK;
+float iz(vec2 uv){ return mix(uProj.z, uProj.w, textureLod(uTex1, uv*uK, 0.).r); } // 深度值換算成 1/z（uProj.zw＝1/近、1/遠）
 void main(){
   float c = iz(vUV), z = 1./c;
   if(z > 140.){ oCol = vec4(1.); return; }
@@ -2376,7 +2407,7 @@ void main(){
 // 太陽光束：從太陽在螢幕上的位置往外做放射狀取樣，只累積天空（深度＝1）的亮部
 const POST_RAYS_FS = `#version 300 es
 precision highp float; in vec2 vUV; out vec4 oCol;
-uniform sampler2D uTex0; uniform highp sampler2D uTex1; uniform vec4 uSunP; uniform float uThr;
+uniform sampler2D uTex0; uniform highp sampler2D uTex1; uniform vec4 uSunP; uniform vec2 uK; uniform float uThr;
 void main(){
   vec2 d = uSunP.xy - vUV; float L = length(d*vec2(uSunP.w, 1.));
   vec2 st = d/32.*.92;
@@ -2384,7 +2415,7 @@ void main(){
   vec2 uv = vUV + st*j; vec3 acc = vec3(0.); float dec = 1.;
   for(int i = 0; i < 32; i++){
     uv += st;
-    vec2 cu = clamp(uv, vec2(.001), vec2(.999));
+    vec2 cu = clamp(uv, vec2(.001), vec2(.998))*uK;
     acc += min(max(textureLod(uTex0, cu, 0.).rgb - uThr, vec3(0.)), vec3(6.))*step(.99999, textureLod(uTex1, cu, 0.).r)*dec; dec *= .965;
   }
   oCol = vec4(acc/32.*uSunP.z*exp(-L*1.6), 1.);
@@ -2392,46 +2423,43 @@ void main(){
 // 最後一道：邊緣平滑（FXAA，沿著邊緣往兩側搜尋端點，長而平緩的邊也能平滑）→ 遮蔽、光束、光暈 → 調色，直接畫到螢幕
 const POST_COMP_FS = `#version 300 es
 precision highp float; in vec2 vUV; out vec4 oCol;
-uniform sampler2D uTex0; uniform sampler2D uTex1; uniform sampler2D uTex2; uniform sampler2D uTex3; uniform vec4 uP; // exposure, motion, time, bloom
-uniform vec2 uCenter, uTexel; uniform vec4 uFx; // ao 強度, 光束強度, ao 貼圖 texel x, y
+uniform sampler2D uTex0; uniform sampler2D uTex1; uniform sampler2D uTex2; uniform vec4 uP; // exposure, motion, time, bloom
+uniform vec2 uCenter, uTexel; uniform float uAO; uniform vec4 uK3; // 遮蔽強度；遮蔽貼圖半個點的位移 xy、光暈取樣上限 zw
+uniform vec4 uK, uK2; uniform float uSharp;     // 場景貼圖實際用到的比例與取樣上限；遮蔽與光暈貼圖的比例；細節銳化
+vec2 P0; float shp = 1.;
 vec3 aces(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14), 0., 1.); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
-float lq(vec2 uv){ float x = dot(textureLod(uTex0, uv, 0.).rgb, vec3(.2126,.7152,.0722))*uP.x; return sqrt(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14)); } // 近似顯示亮度
-#define L(o) lq(vUV + (o)*uTexel)
+float lq(vec2 uv){ float x = dot(textureLod(uTex0, min(uv, uK.zw), 0.).rgb, vec3(.2126,.7152,.0722))*uP.x; return sqrt(x*(2.51*x+.03)/(x*(2.43*x+.59)+.14)); } // 近似顯示亮度
+#define L(o) lq(P0 + (o)*uTexel)
 vec2 edgeUV(){
-  float M = lq(vUV), N = L(vec2(0., 1.)), S = L(vec2(0., -1.)), E = L(vec2(1., 0.)), W = L(vec2(-1., 0.));
+  float M = lq(P0), N = L(vec2(0., 1.)), S = L(vec2(0., -1.)), E = L(vec2(1., 0.)), W = L(vec2(-1., 0.));
   float mx = max(M, max(max(N, S), max(E, W))), mn = min(M, min(min(N, S), min(E, W))), rng = mx - mn;
-  if(rng < max(.032, mx*.115)) return vUV;
+  if(rng < max(.032, mx*.115)){ shp = clamp(1. + uSharp*(4.*M - N - S - E - W)/max(M, .06), .84, 1.19); shp *= shp; return P0; } // 不是邊緣：把細節稍微提清楚
   float NE = L(vec2(1., 1.)), NW = L(vec2(-1., 1.)), SE = L(vec2(1., -1.)), SW = L(vec2(-1., -1.));
   float eh = abs(NW + SW - 2.*W) + 2.*abs(N + S - 2.*M) + abs(NE + SE - 2.*E), ev = abs(NW + NE - 2.*N) + 2.*abs(W + E - 2.*M) + abs(SW + SE - 2.*S);
   bool hz = eh >= ev; float a = hz ? S : W, b = hz ? N : E, ga = abs(a - M), gb = abs(b - M), len = hz ? uTexel.y : uTexel.x;
   float sg = gb >= ga ? 1. : -1., lm = .5*(M + (gb >= ga ? b : a)), g = max(ga, gb)*.25;
-  vec2 st = hz ? vec2(uTexel.x, 0.) : vec2(0., uTexel.y), p = vUV + (hz ? vec2(0., len*sg*.5) : vec2(len*sg*.5, 0.)), q1 = p, q2 = p; float e1 = 0., e2 = 0., k = 1.; bool d1 = false, d2 = false;
+  vec2 st = hz ? vec2(uTexel.x, 0.) : vec2(0., uTexel.y), p = P0 + (hz ? vec2(0., len*sg*.5) : vec2(len*sg*.5, 0.)), q1 = p, q2 = p; float e1 = 0., e2 = 0., k = 1.; bool d1 = false, d2 = false;
   for(int i = 0; i < 7; i++){
     if(!d1){ q1 -= st*k; e1 = lq(q1) - lm; d1 = abs(e1) >= g; }
     if(!d2){ q2 += st*k; e2 = lq(q2) - lm; d2 = abs(e2) >= g; }
     if(d1 && d2) break; k = i < 1 ? 1.5 : i < 4 ? 2. : 4.;
   }
-  float t1 = hz ? vUV.x - q1.x : vUV.y - q1.y, t2 = hz ? q2.x - vUV.x : q2.y - vUV.y, o = 0.;
+  float t1 = hz ? P0.x - q1.x : P0.y - q1.y, t2 = hz ? q2.x - P0.x : q2.y - P0.y, o = 0.;
   if(((t1 < t2 ? e1 : e2) < 0.) != (M < lm)) o = .5 - min(t1, t2)/(t1 + t2);
   float sb = clamp(abs((2.*(N + S + E + W) + NE + NW + SE + SW)/12. - M)/rng, 0., 1.); sb = sb*sb*(3. - 2.*sb); o = max(o, sb*sb*.6)*sg*len; // 孤立的亮點與細線另外柔化
-  return vUV + (hz ? vec2(0., o) : vec2(o, 0.));
+  return min(P0 + (hz ? vec2(0., o) : vec2(o, 0.)), uK.zw);
 }
 void main(){
-  vec3 c = textureLod(uTex0, edgeUV(), 0.).rgb;
+  P0 = vUV*uK.xy; vec2 e = edgeUV(); vec3 c = textureLod(uTex0, e, 0.).rgb*shp;
   vec2 d = vUV - uCenter; float r2 = dot(d,d);
   if(uP.y > .002 && r2 > .16){
     vec2 st = d * uP.y * smoothstep(.16, .5, r2) * .012; // 只在畫面最外緣留一點速度感
     float j = hash(gl_FragCoord.xy + uP.z)*.5;
-    vec3 acc = c; for(int i=1;i<6;i++){ acc += textureLod(uTex0, vUV - st*(float(i)+j), 0.).rgb; } c = acc/6.;
+    vec3 acc = c; for(int i=1;i<6;i++){ acc += textureLod(uTex0, min((vUV - st*(float(i)+j))*uK.xy, uK.zw), 0.).rgb; } c = acc/6.;
   }
-  if(uFx.x > 0.){
-    vec2 t = uFx.zw;
-    float ao = (texture(uTex2, vUV + t).r + texture(uTex2, vUV + vec2(-t.x, t.y)).r + texture(uTex2, vUV + vec2(t.x, -t.y)).r + texture(uTex2, vUV - t).r)*.25;
-    c *= mix(1., ao, uFx.x);
-  }
-  if(uFx.y > 0.){ vec2 t = uFx.zw*2.; c += (texture(uTex3, vUV).rgb*.5 + (texture(uTex3, vUV + t).rgb + texture(uTex3, vUV - t).rgb)*.25) * uFx.y; }
-  c += texture(uTex1, vUV).rgb * uP.w;
+  if(uAO > 0.) c *= mix(1., textureLod(uTex2, vUV*uK2.xy - uK3.xy, 0.).r, uAO);
+  c += textureLod(uTex1, min(vUV*uK2.zw, uK3.zw), 0.).rgb * uP.w; // 光暈＋光束
   c *= uP.x;
   vec2 q = vUV - .5; c *= 1. - dot(q,q)*.34;
   // 通道間先混一點亮度，高彩度的顏色在曲線肩部才不會變成螢光色
@@ -2449,13 +2477,45 @@ void main(){
 
 // 啟動時一次送出全部著色器，編譯最久的排前面；主執行緒同時去畫貼圖、建網格
 function startPrograms() {
-  mkProg('car', CAR_VS, CAR_FS(0)); mkProg('carkit', CAR_VS, CAR_FS(1)); mkProg('carglass', CAR_VS, CAR_FS(2)); mkProg('terrain', TERRAIN_VS, TERRAIN_FS); mkProg('static', STATIC_VS, STATIC_FS); mkProg('road', ROAD_VS, ROAD_FS);
+  mkProg('car', CAR_VS(0), CAR_FS(0)); mkProg('carkit', CAR_VS(1), CAR_FS(1)); mkProg('carglass', CAR_VS(2), CAR_FS(2)); mkProg('terrain', TERRAIN_VS, TERRAIN_FS); mkProg('static', STATIC_VS, STATIC_FS); mkProg('road', ROAD_VS, ROAD_FS);
   mkProg('sea', SEA_VS, SEA_FS); mkProg('sky', SKY_VS, SKY_FS); mkProg('veg', VEG_VS(''), VEG_FS('')); mkProg('bill', BILL_VS, BILL_FS); mkProg('pcomp', FSQ_VS, POST_COMP_FS);
-  mkProg('pao', FSQ_VS, POST_AO_FS); mkProg('prays', FSQ_VS, POST_RAYS_FS); mkProg('skylut', FSQ_VS, SKYLUT_FS); mkProg('decal', DECAL_VS, DECAL_FS); mkProg('fx', FX_VS, FX_FS); mkProg('skid', SKID_VS, SKID_FS);
-  mkProg('pdown', FSQ_VS, POST_DOWN_FS); mkProg('pup', FSQ_VS, POST_UP_FS); mkProg('sh_static', STATIC_SH_VS, DEPTH_FS); mkProg('sh_car', CAR_SH_VS, DEPTH_FS);
+  mkProg('pao', FSQ_VS, POST_AO_FS); mkProg('paob', FSQ_VS, POST_AOB_FS); mkProg('prays', FSQ_VS, POST_RAYS_FS); mkProg('skylut', FSQ_VS, SKYLUT_FS); mkProg('decal', DECAL_VS, DECAL_FS); mkProg('fx', FX_VS, FX_FS); mkProg('skid', SKID_VS, SKID_FS);
+  mkProg('pdown', FSQ_VS, POST_DOWN_FS); mkProg('pup', FSQ_VS, POST_UP_FS); mkProg('sh_static', STATIC_SH_VS, DEPTH_FS); mkProg('sh_car', CAR_SH_VS, DEPTH_FS); mkProg('sh_copy', SHCOPY_VS, SHCOPY_FS);
   mkProg('veg_sh', VEG_VS('#define SHADOW\n'), VEG_FS('#define SHADOW\n')); mkProg('veg_bake', VEG_VS('#define BAKE\n'), VEG_FS('#define BAKE\n'));
 }
+// 陰影圖之間搬移小方塊
+const SHCOPY_VS = `#version 300 es
+layout(location=0) in vec2 aPos; uniform vec4 uR[8]; uniform vec4 uS; flat out ivec2 vO; // uR：來源、目的的左下角（像素）；uS：方塊邊長、目的圖寬高的倒數
+void main(){ vec4 r = uR[gl_InstanceID]; vO = ivec2(r.xy - r.zw); gl_Position = vec4((r.zw + aPos*uS.x)*uS.yz*2. - 1., 0., 1.); }`;
+const SHCOPY_FS = `#version 300 es
+precision highp float; uniform highp sampler2D uTex0; flat in ivec2 vO; void main(){ gl_FragDepth = texelFetch(uTex0, ivec2(gl_FragCoord.xy) + vO, 0).r; }`;
+function shadowCopy(from, to, w, rects, n) {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb); gl.viewport(0, 0, to.size, to.sizeY); if (!n) return;
+  const P = useProg(PROGS.sh_copy); bindTex(0, from.tex); gl.bindSampler(0, REN.raw);
+  gl.uniform4fv(P.u('uR[0]'), rects); gl.uniform4f(P.u('uS'), w, 1 / to.size, 1 / to.sizeY, 0);
+  gl.depthFunc(gl.ALWAYS); gl.disable(gl.CULL_FACE); gl.disable(gl.POLYGON_OFFSET_FILL); gl.bindVertexArray(REN.quad.vao); gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, n);
+  gl.bindSampler(0, null); gl.depthFunc(gl.LESS); gl.enable(gl.CULL_FACE); gl.enable(gl.POLYGON_OFFSET_FILL);
+}
+// 車影每一幀都要換位置：陰影圖剛換新時，先把每輛車附近（13.5 公尺見方，夠它跑四幀）的底圖存進圖集 shS（4×2 格）；之後每一幀先用底圖蓋掉上一幀的車影，再畫新的
+const CSH = { n: 0, car: [], save: new Float32Array(32), back: new Float32Array(32) };
+function carShadowPx(c, t, w) { // 車子 t 秒後的位置為中心、邊長 w 的方塊：左下角在第幾個像素
+  const m = REN.shVP[0], n = REN.sh[0].size, x = c.x + Math.sin(c.yaw) * c.v * t, y = c.y + 0.7, z = c.z + Math.cos(c.yaw) * c.v * t;
+  return [Math.round((m[0] * x + m[4] * y + m[8] * z + m[12] + 1) * n / 2 - w / 2), Math.round((m[1] * x + m[5] * y + m[9] * z + m[13] + 1) * n / 2 - w / 2)];
+}
+function carShadows(fresh, dt) {
+  const A = REN.sh[0], n = A.size, W = n * 3 / 16, w = n / 8, S = CSH, r = S.save;
+  if (fresh) {
+    S.n = 0;
+    for (const c of GAME.cars) { const [x, y] = carShadowPx(c, dt * 1.5, W); if (S.n > 7 || !(x > -W && y > -W && x < n && y < n)) continue; r.set([x, y, S.n % 4 * W, (S.n >> 2) * W], S.n * 4); S.car[S.n++] = c; }
+    shadowCopy(A, REN.shS, W, r, S.n);
+  } else shadowCopy(REN.shS, A, w, S.back, S.n);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.viewport(0, 0, n, n); uploadUBO(REN.shVP[0]);
+  for (const fn of SCENE.moving) fn();
+  for (let i = 0, o = 0; i < S.n; i++, o += 4) { const [x, y] = carShadowPx(S.car[i], 0, w), rx = clamp(x, r[o], r[o] + W - w), ry = clamp(y, r[o + 1], r[o + 1] + W - w); S.back.set([r[o + 2] + rx - r[o], r[o + 3] + ry - r[o + 1], rx, ry], o); }
+}
 function initRender() {
+  REN.quad = mkVAO([{ loc: 0, data: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), size: 2 }], new Uint16Array([0, 1, 2, 0, 2, 3]));
+  REN.raw = gl.createSampler(); gl.samplerParameteri(REN.raw, gl.TEXTURE_COMPARE_MODE, gl.NONE); gl.samplerParameteri(REN.raw, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.samplerParameteri(REN.raw, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   REN.ubo = gl.createBuffer();
   gl.bindBuffer(gl.UNIFORM_BUFFER, REN.ubo);
   gl.bufferData(gl.UNIFORM_BUFFER, REN.uboData.byteLength, gl.DYNAMIC_DRAW);
@@ -2464,32 +2524,40 @@ function initRender() {
 }
 function setQuality(key) {
   REN.qkey = key; REN.q = QUALITY[key];
-  for (let i = 0; i < 2; i++) { if (REN.sh[i]) { gl.deleteFramebuffer(REN.sh[i].fb); gl.deleteTexture(REN.sh[i].tex); } }
-  REN.sh[0] = mkShadowMap(REN.q.sh0);
-  REN.sh[1] = mkShadowMap(REN.q.sh1 || 16);
+  for (const m of new Set([...REN.sh, REN.shS])) if (m) { gl.deleteFramebuffer(m.fb); gl.deleteTexture(m.tex); }
+  const pair = () => [mkShadowMap(REN.q.sh0), mkShadowMap(REN.q.sh1 || 16)], A = pair(); // 近、遠兩張在用，另外兩張是正在畫的下一張（觸控裝置不另外準備）
+  REN.sh = [...A, ...(REN.touch ? A : pair())]; REN.shS = mkShadowMap(REN.q.sh0 * 3 / 4, REN.q.sh0 * 3 / 8);
+  REN.forceFar = true; REN.shM[1].fill(0); REN.shM[3].fill(0); // 「流暢」「省電」沒有遠景陰影：矩陣歸零，著色器就不會去查舊的位置
   if (CAPS.aniso && TEX.ground) { gl.bindTexture(gl.TEXTURE_2D_ARRAY, TEX.ground); gl.texParameterf(gl.TEXTURE_2D_ARRAY, CAPS.aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(CAPS.maxAniso, REN.q.aniso)); }
   REN.w = 0; // 強制重建 FBO
 }
+// 內部解析度：各張畫布以完整大小建立一次，REN.scale 只決定實際畫到多大的範圍，最後一步再放大到整個螢幕。
+// 所以流暢度管理可以隨時小幅調整，不必重建畫布（重建一次會停頓約 0.1 秒）
+const fitFBO = (f, w, h) => { if (f) { f.vw = Math.max(1, w); f.vh = Math.max(1, h); f.kx = f.vw / f.w; f.ky = f.vh / f.h; } };
 function resizeRender(canvas) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const cw = canvas.clientWidth || 1280, ch = canvas.clientHeight || 720;
-  let sc = REN.q.scale * REN.scale * dpr;
-  let w = Math.max(320, Math.round(cw * sc)), h = Math.max(180, Math.round(ch * sc));
-  const maxPix = 2560 * 1440; if (w * h > maxPix) { const k = Math.sqrt(maxPix / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
-  if (w === REN.w && h === REN.h) return;
-  REN.w = w; REN.h = h; canvas.width = w; canvas.height = h;
-  delFBO(REN.scene); delFBO(REN.msaa); delFBO(REN.ao); delFBO(REN.rays); REN.bloom.forEach(delFBO); REN.bloom = []; REN.ao = REN.rays = null;
-  const wantDT = REN.q.ao || REN.q.rays;
-  REN.scene = mkFBO(w, h, { hdr: true, depth: true, depthTex: wantDT });
-  if (wantDT && !REN.scene.ok) { delFBO(REN.scene); REN.scene = mkFBO(w, h, { hdr: true, depth: true }); }
-  if (REN.scene.dtex) {
-    if (REN.q.ao) REN.ao = mkFBO(w >> 1, h >> 1, { hdr: false });
-    if (REN.q.rays) REN.rays = mkFBO(Math.max(64, w >> 2), Math.max(36, h >> 2), { hdr: true });
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), sc = REN.q.scale * dpr;
+  let w = Math.max(320, Math.round((canvas.clientWidth || 1280) * sc)), h = Math.max(180, Math.round((canvas.clientHeight || 720) * sc));
+  const maxPix = REN.maxPx; if (w * h > maxPix) { const k = Math.sqrt(maxPix / (w * h)); w = Math.round(w * k); h = Math.round(h * k); }
+  if (w !== REN.w || h !== REN.h) {
+    REN.w = w; REN.h = h; REN.vw = 0; canvas.width = w; canvas.height = h;
+    delFBO(REN.scene); delFBO(REN.ao); delFBO(REN.aob); delFBO(REN.rays); REN.bloom.forEach(delFBO); REN.bloom = []; REN.ao = REN.aob = REN.rays = null;
+    const wantDT = REN.q.ao || REN.q.rays;
+    REN.scene = mkFBO(w, h, { hdr: true, depth: true, depthTex: wantDT });
+    if (wantDT && !REN.scene.ok) { delFBO(REN.scene); REN.scene = mkFBO(w, h, { hdr: true, depth: true }); }
+    if (REN.scene.dtex) {
+      if (REN.q.ao) { REN.ao = mkFBO(w >> 1, h >> 1, { mono: true }); REN.aob = mkFBO(w >> 1, h >> 1, { mono: true }); }
+      if (REN.q.rays) REN.rays = mkFBO(w >> 2, h >> 2, { hdr: true });
+    }
+    let bw = w >> 2, bh = h >> 2; // 光暈從 1/4 解析度開始
+    for (let i = 0; REN.q.bloom !== false && i < 4 && bw > 8 && bh > 8; i++) { REN.bloom.push(mkFBO(bw, bh, { hdr: true })); bw >>= 1; bh >>= 1; }
   }
-  REN.msaa = null;
-  if (REN.q.msaa && !REN.noMsaa) { const m = mkMSAAFBO(w, h, Math.min(REN.q.msaa, gl.getParameter(gl.MAX_SAMPLES))); if (m.ok) REN.msaa = m; else delFBO(m); }
-  let bw = w >> 2, bh = h >> 2; // 光暈從 1/4 解析度開始
-  for (let i = 0; REN.q.bloom !== false && i < 4 && bw > 8 && bh > 8; i++) { REN.bloom.push(mkFBO(bw, bh, { hdr: true })); bw >>= 1; bh >>= 1; }
+  const k = REN.scale > 0.99 ? 1 : REN.scale, vw = Math.round(w * k), vh = Math.round(h * k);
+  if (vw === REN.vw && vh === REN.vh) return;
+  REN.vw = vw; REN.vh = vh;
+  fitFBO(REN.scene, vw, vh); fitFBO(REN.ao, vw >> 1, vh >> 1); fitFBO(REN.aob, vw >> 1, vh >> 1); fitFBO(REN.rays, vw >> 2, vh >> 2); REN.bloom.forEach((b, i) => fitFBO(b, vw >> (2 + i), vh >> (2 + i)));
+  for (const f of [REN.scene, REN.ao, REN.aob, REN.rays, ...REN.bloom]) if (f) { // 範圍外清乾淨，取樣到邊緣時才不會帶到先前的畫面
+    const c = f === REN.ao || f === REN.aob ? 1 : 0; gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb); gl.clearColor(c, c, c, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 }
 
 function updateCamera(aspect) {
@@ -2527,6 +2595,11 @@ function setupCascade(i, cx, cy, cz, radius, depth) {
   M4.mul(REN.shM[i], _bias, REN.shVP[i]);
   REN.shC[i][0] = cx; REN.shC[i][1] = cy; REN.shC[i][2] = cz; REN.shC[i][3] = radius;
 }
+// 球（中心 x, y, z、半徑 r）會不會落在第 i 層陰影的範圍內：直接在光的視角裡判斷，太陽高低都準
+function shadowSees(i, x, y, z, r) {
+  const m = REN.shVP[i], k = 1 + r / REN.shC[i][3], a = m[0] * x + m[4] * y + m[8] * z + m[12], b = m[1] * x + m[5] * y + m[9] * z + m[13];
+  return a < k && a > -k && b < k && b > -k;
+}
 function uploadUBO(vp) {
   const d = REN.uboData, t = SKY.tod;
   d.set(vp, 0); d.set(REN.shM[0], 16); d.set(REN.shM[1], 32);
@@ -2538,13 +2611,12 @@ function uploadUBO(vp) {
   d[68] = t.fog[0]; d[69] = t.fog[1]; d[70] = t.fog[2]; d[71] = t.fog[3] + (REN.fogBoost || 0) * 0.021;
   d[72] = 1; d[73] = 1; d[74] = 1; d[75] = (REN.fogBoost || 0) * 0.9;
   d[76] = 1 / REN.sh[0].size; d[77] = 1 / REN.sh[1].size; d[78] = REN.shC[0][3]; d[79] = REN.q.sh1 ? REN.shC[1][3] : 0;
-  d[80] = REN.msaa ? 1 : 0; d[81] = REN.lightsOn; d[82] = 0; d[83] = 0;
+  d[80] = 0; d[81] = REN.lightsOn; d[82] = 0; d[83] = 0;
   gl.bindBuffer(gl.UNIFORM_BUFFER, REN.ubo);
   gl.bufferSubData(gl.UNIFORM_BUFFER, 0, d);
 }
 function bindCommonTex() {
   bindTex(TEXU.noise, TEX.noise); bindTex(TEXU.sky, SKY.lut);
-  bindTex(TEXU.sh0, REN.sh[0].tex); bindTex(TEXU.sh1, REN.sh[1].tex);
 }
 
 function drawTerrainAndRoad() {
@@ -2553,11 +2625,8 @@ function drawTerrainAndRoad() {
   let P = useProg(PROGS.road);
   bindTex(0, TEX.ground, gl.TEXTURE_2D_ARRAY);
   gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
-  for (const c of ROAD.chunks) {
-    if (!sphereInFrustum(pl, c.cx, c.cy, c.cz, c.r)) continue;
-    const d = Math.hypot(c.cx - cp[0], c.cz - cp[2]); if (d > REN.q.terr + 400) continue;
-    gl.bindVertexArray(c.road.vao); gl.drawElements(gl.TRIANGLES, c.road.count, c.road.itype, 0);
-  }
+  const vis = ROAD.chunks.filter(c => sphereInFrustum(pl, c.cx, c.cy, c.cz, c.r) && (c.d = Math.hypot(c.cx - cp[0], c.cz - cp[2])) < REN.q.terr + 400);
+  for (const c of vis) runAdd(c.road.g[0], c.road.g[1]); runDraw(ROAD.mRoad);
   gl.disable(gl.CULL_FACE);
   if (ROAD.side) { gl.bindVertexArray(ROAD.side.vao); gl.drawElements(gl.TRIANGLES, ROAD.side.count, ROAD.side.itype, 0); }
   // 路肩 + 地形
@@ -2567,19 +2636,12 @@ function drawTerrainAndRoad() {
   gl.uniform4f(P.u('uSea'), ROUTE.sea, W ? 1 : 0, 0, 0);
   gl.uniform3fv(P.u('uSoil'), ROUTE.soil); gl.uniform4f(P.u('uStyle'), ROUTE.dry, 0, ROUTE.ponds, ROUTE.limestone);
   gl.disable(gl.CULL_FACE);
-  for (const c of ROAD.chunks) {
-    if (!sphereInFrustum(pl, c.cx, c.cy, c.cz, c.r)) continue;
-    const d = Math.hypot(c.cx - cp[0], c.cz - cp[2]); if (d > REN.q.terr) continue;
-    gl.bindVertexArray(c.sh.vao); gl.drawElements(gl.TRIANGLES, c.sh.count, c.sh.itype, 0);
-  }
+  for (const c of vis) if (c.d < REN.q.terr) runAdd(c.sh.g[0], c.sh.g[1]); runDraw(ROAD.mSh);
   gl.enable(gl.CULL_FACE);
-  for (const c of TERRAIN.chunks) {
-    if (!sphereInFrustum(pl, c.cx, c.cy, c.cz, c.r)) continue;
-    const d = Math.hypot(c.cx - cp[0], c.cz - cp[2]) - 136;
-    if (d > REN.q.terr + 800) continue;
-    const ib = TERRAIN.ibs[d < 330 ? 0 : d < 900 ? 1 : 2];
-    gl.bindVertexArray(c.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib.b);
-    gl.drawElements(gl.TRIANGLES, ib.n, gl.UNSIGNED_SHORT, 0);
+  for (const G of TERRAIN.groups) {
+    let any = false; for (const c of G.chunks) { const d = Math.hypot(c.cx - cp[0], c.cz - cp[2]) - 136; c.l = d > REN.q.terr + 800 || !sphereInFrustum(pl, c.cx, c.cy, c.cz, c.r) ? -1 : d < 330 ? 0 : d < 900 ? 1 : 2; if (c.l >= 0) any = true; }
+    if (!any) continue;
+    TERRAIN.lod.forEach((L, l) => { for (const c of G.chunks) if (c.l === l) runAdd(L.o + c.j * L.n, L.n); }); runDraw({ vao: G.vao, itype: gl.UNSIGNED_SHORT });
   }
   for (const m of [TERRAIN.mid, TERRAIN.far]) { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); }
 }
@@ -2597,34 +2659,37 @@ function renderFrame(dt) {
   updateCamera(aspect);
   bindCommonTex();
   // ── 陰影
-  const f = CAM.f, cp = CAM.pos;
+  const f = CAM.f, cp = CAM.pos, L = REN.last;
   const foc = REN.focus || [cp[0] + f[0] * 12, cp[1] + f[1] * 12, cp[2] + f[2] * 12];
-  const r0 = REN.shadowR0 || 36;
-  const do0 = !q.sh0Every || REN.frame % q.sh0Every === 0 || REN.forceFar;
-  if (do0) setupCascade(0, foc[0] + f[0] * r0 * 0.45, foc[1], foc[2] + f[2] * r0 * 0.45, r0, 260);
-  const doFar = q.sh1 && (q.farEvery <= 1 || REN.frame % q.farEvery === 0 || REN.forceFar);
-  if (doFar) setupCascade(1, cp[0] + f[0] * 150, foc[1], cp[2] + f[2] * 150, 210, 420);
-  REN.forceFar = false;
+  let mx = foc[0] - L[0], mz = foc[2] - L[1];
+  const cut = REN.forceFar || mx * mx + mz * mz > 64 || f[0] * L[2] + f[1] * L[3] + f[2] * L[4] < 0.9; // 換場景、傳送、換鏡頭
+  REN.last = [foc[0], foc[2], f[0], f[1], f[2]]; REN.forceFar = false; if (cut) mx = mz = REN.shK = 0;
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.BLEND);
   gl.colorMask(false, false, false, false);
   gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.6, 3.5);
-  for (let i = 0; i < 2; i++) {
-    if (i === 1 && !doFar) continue;
-    if (i === 0 && !do0) continue;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, REN.sh[i].fb);
-    gl.viewport(0, 0, REN.sh[i].size, REN.sh[i].size);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    if (i === 1 && !q.sh1) continue;
-    uploadUBO(REN.shVP[i]);
-    for (const fn of SCENE.shadow) fn(i, REN.shC[i]);
-  }
+  // 樹、房子、護欄的影子不會動：近處（36 公尺）分 4 幀、遠處（210 公尺）分 8 幀慢慢畫在備用的那一張，畫完才換上去，每一幀的負擔都一樣；畫面跳到別處時才一次畫完。
+  // 觸控裝置的顯示晶片怕反覆切換畫布：一次畫完，近處每 4 幀、遠處每 8 幀一次
+  const still = (i, part, n) => { // i：0 近、1 遠；畫 n 份中的第 part 份
+    const b = i + 2, m = REN.sh[b], e = n > 1 ? 4.5 : 1.5; // e：先移到車子幾幀後的位置，等換上去時剛好對準
+    if (!part) { if (i) setupCascade(b, cp[0] + f[0] * 150, foc[1], cp[2] + f[2] * 150, 210, 420); else setupCascade(b, foc[0] + mx * e + f[0] * 16, foc[1], foc[2] + mz * e + f[2] * 16, 36, 260); }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, m.fb); gl.viewport(0, 0, m.size, m.size); if (!part) gl.clear(gl.DEPTH_BUFFER_BIT);
+    uploadUBO(REN.shVP[b]); for (const fn of SCENE.shadow) fn(b, part, n);
+    if (part < n - 1) return false;
+    for (const a of [REN.sh, REN.shVP, REN.shM, REN.shC]) { const t = a[i]; a[i] = a[b]; a[b] = t; }
+    return true;
+  };
+  let fresh = false; const k = cut ? 0 : REN.shK++, all = cut || REN.touch;
+  if (!all) fresh = still(0, k % 4, 4); else if (k % 4 === 0) fresh = still(0, 0, 1);
+  if (q.sh1) { if (!all) still(1, k % 8, 8); else if (cut || k % 8 === 2) still(1, 0, 1); }
+  carShadows(fresh, dt);
+  bindTex(TEXU.sh0, REN.sh[0].tex); bindTex(TEXU.sh1, REN.sh[1].tex);
   gl.disable(gl.POLYGON_OFFSET_FILL);
   gl.colorMask(true, true, true, true);
   // ── 主場景（HDR）
-  const target = REN.msaa || REN.scene;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
-  gl.viewport(0, 0, REN.w, REN.h);
-  gl.clearColor(0, 0, 0, 1); gl.clear(REN.msaa || REN.touch ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT); // 整個畫面一定會被天空、海、地面蓋滿；桌機的一般畫布不清顏色比較快
+  const T = REN.scene;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, T.fb);
+  gl.viewport(0, 0, T.vw, T.vh);
+  gl.clearColor(0, 0, 0, 1); gl.clear(REN.touch ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT); // 整個畫面一定會被天空、海、地面蓋滿；桌機的一般畫布不清顏色比較快
   uploadUBO(CAM.vp);
   gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
   for (const fn of SCENE.opaque) fn(0);
@@ -2642,11 +2707,7 @@ function renderFrame(dt) {
     gl.clear(gl.DEPTH_BUFFER_BIT); gl.depthFunc(gl.LESS);
     for (const fn of SCENE.cockpit) fn();
   }
-  if (REN.msaa) {
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, REN.msaa.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, REN.scene.fb);
-    gl.blitFramebuffer(0, 0, REN.w, REN.h, 0, 0, REN.w, REN.h, gl.COLOR_BUFFER_BIT | (REN.scene.dtex ? gl.DEPTH_BUFFER_BIT : 0), gl.NEAREST);
-    if (REN.touch) gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
-  } else if (REN.touch && !REN.scene.dtex) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]); // 行動版顯示晶片不必把深度寫回記憶體
+  if (REN.touch && !T.dtex) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]); // 行動版顯示晶片不必把深度寫回記憶體
   // ── 後製
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   const cockpit = SCENE.cockpit.length && REN.cockpitOn;
@@ -2654,12 +2715,14 @@ function renderFrame(dt) {
   let aoK = 0, raysK = 0;
   if (REN.ao && !cockpit) {
     let P = useProg(PROGS.pao);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, REN.ao.fb); gl.viewport(0, 0, REN.ao.w, REN.ao.h);
-    bindTex(1, REN.scene.dtex); gl.uniform4f(P.u('uProj'), CAM.tanX, CAM.tanY, 1 / CAM.near, 1 / CAM.far); gl.uniform2f(P.u('uTexel'), 1 / REN.ao.w, 1 / REN.ao.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, REN.ao.fb); gl.viewport(0, 0, REN.ao.vw, REN.ao.vh);
+    bindTex(1, T.dtex); gl.uniform2f(P.u('uK'), T.kx, T.ky); gl.uniform4f(P.u('uProj'), CAM.tanX, CAM.tanY, 1 / CAM.near, 1 / CAM.far); gl.uniform2f(P.u('uTexel'), 1 / REN.ao.vw, 1 / REN.ao.vh);
     drawFSQ(); aoK = 0.75;
+    P = useProg(PROGS.paob); gl.bindFramebuffer(gl.FRAMEBUFFER, REN.aob.fb);
+    bindTex(0, REN.ao.tex); gl.uniform2f(P.u('uTexel'), 1 / REN.ao.w, 1 / REN.ao.h); gl.uniform2f(P.u('uK'), REN.ao.kx, REN.ao.ky); drawFSQ();
   }
   // 太陽光束
-  if (REN.rays && !cockpit) {
+  if (REN.rays && REN.bloom.length && !cockpit) {
     const s = SKY.sun, k = 1e4, vp = CAM.vp, wx = CAM.pos[0] + s[0] * k, wy = CAM.pos[1] + s[1] * k, wz = CAM.pos[2] + s[2] * k;
     const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12], cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13], cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
     const facing = s[0] * CAM.f[0] + s[1] * CAM.f[1] + s[2] * CAM.f[2];
@@ -2668,36 +2731,42 @@ function renderFrame(dt) {
       raysK = smooth(0.05, 0.45, facing) * (1 - smooth(0.55, 1.1, edge)) * (0.45 + 0.55 * (1 - smooth(0.08, 0.55, s[1]))) * (1 - (REN.fogBoost || 0) * 0.6);
       if (raysK > 0.01) {
         const P = useProg(PROGS.prays);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, REN.rays.fb); gl.viewport(0, 0, REN.rays.w, REN.rays.h);
-        bindTex(0, REN.scene.tex); bindTex(1, REN.scene.dtex);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, REN.rays.fb); gl.viewport(0, 0, REN.rays.vw, REN.rays.vh);
+        bindTex(0, T.tex); bindTex(1, T.dtex); gl.uniform2f(P.u('uK'), T.kx, T.ky);
         gl.uniform4f(P.u('uSunP'), ux, uy, 1.6, aspect); gl.uniform1f(P.u('uThr'), 0.55 / SKY.tod.exposure);
         drawFSQ();
       } else raysK = 0;
     }
   }
-  let src = REN.scene, P = useProg(PROGS.pdown);
+  let src = T, P = useProg(PROGS.pdown);
   for (let i = 0; i < REN.bloom.length; i++) {
     const b = REN.bloom[i];
-    gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb); gl.viewport(0, 0, b.w, b.h);
-    bindTex(0, src.tex); gl.uniform2f(P.u('uTexel'), 1 / src.w, 1 / src.h); gl.uniform1f(P.u('uThr'), i === 0 ? 1.15 / SKY.tod.exposure : 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb); gl.viewport(0, 0, b.vw, b.vh);
+    bindTex(0, src.tex); gl.uniform2f(P.u('uTexel'), 1 / src.w, 1 / src.h); gl.uniform2f(P.u('uK'), src.kx, src.ky); gl.uniform1f(P.u('uThr'), i === 0 ? 1.15 / SKY.tod.exposure : 0);
     drawFSQ(); src = b;
   }
-  P = useProg(PROGS.pup);
+  P = useProg(PROGS.pup); gl.uniform1f(P.u('uW'), 1);
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
   for (let i = REN.bloom.length - 1; i > 0; i--) {
     const b = REN.bloom[i - 1], s = REN.bloom[i];
-    gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb); gl.viewport(0, 0, b.w, b.h);
-    bindTex(0, s.tex); gl.uniform2f(P.u('uTexel'), 1 / s.w, 1 / s.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb); gl.viewport(0, 0, b.vw, b.vh);
+    bindTex(0, s.tex); gl.uniform2f(P.u('uTexel'), 1 / s.w, 1 / s.h); gl.uniform2f(P.u('uK'), s.kx, s.ky);
     drawFSQ();
+  }
+  const bloomK = REN.bloom.length ? 0.2 / REN.bloom.length : 0;
+  if (raysK) { // 光束和光暈同為 1/4 解析度，直接加在一起
+    const s = REN.rays; bindTex(0, s.tex); gl.uniform2f(P.u('uTexel'), 1 / s.w, 1 / s.h); gl.uniform2f(P.u('uK'), s.kx, s.ky); gl.uniform1f(P.u('uW'), raysK / bloomK);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, REN.bloom[0].fb); gl.viewport(0, 0, REN.bloom[0].vw, REN.bloom[0].vh); drawFSQ();
   }
   gl.disable(gl.BLEND);
   P = useProg(PROGS.pcomp);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, REN.w, REN.h);
-  bindTex(0, REN.scene.tex); bindTex(1, REN.bloom.length ? REN.bloom[0].tex : REN.scene.tex);
-  bindTex(2, aoK ? REN.ao.tex : REN.scene.tex); bindTex(3, raysK ? REN.rays.tex : REN.scene.tex);
-  gl.uniform4f(P.u('uP'), SKY.tod.exposure, REN.motion, CAM.time % 100, REN.bloom.length ? 0.2 / REN.bloom.length : 0);
-  gl.uniform2f(P.u('uCenter'), 0.5, 0.52); gl.uniform2f(P.u('uTexel'), 1 / REN.w, 1 / REN.h);
-  gl.uniform4f(P.u('uFx'), aoK, raysK, REN.ao ? 1 / REN.ao.w : REN.rays ? 0.5 / REN.rays.w : 0, REN.ao ? 1 / REN.ao.h : REN.rays ? 0.5 / REN.rays.h : 0);
+  bindTex(0, T.tex); bindTex(1, REN.bloom.length ? REN.bloom[0].tex : T.tex);
+  bindTex(2, aoK ? REN.aob.tex : T.tex);
+  gl.uniform4f(P.u('uP'), SKY.tod.exposure, REN.motion, CAM.time % 100, bloomK);
+  gl.uniform2f(P.u('uCenter'), 0.5, 0.52); gl.uniform2f(P.u('uTexel'), 1 / T.w, 1 / T.h);
+  const A = REN.ao || T, B = REN.bloom[0] || T; gl.uniform4f(P.u('uK'), T.kx, T.ky, (T.vw - 0.5) / T.w, (T.vh - 0.5) / T.h); gl.uniform4f(P.u('uK2'), A.kx, A.ky, B.kx, B.ky); gl.uniform1f(P.u('uSharp'), 0.04 + Math.min(0.3, 1 - T.kx) * 0.6);
+  gl.uniform1f(P.u('uAO'), aoK); gl.uniform4f(P.u('uK3'), 0.5 / A.w, 0.5 / A.h, B.kx - 0.5 / B.w, B.ky - 0.5 / B.h);
   drawFSQ();
   for (let u = 0; u <= 3; u++) bindTex(u, null); // 解除綁定，避免下一幀與場景 FBO 形成回饋迴圈
 }
@@ -2921,7 +2990,7 @@ void main(){
 }`;
 const VEG_FS = (defs) => GLSL_HEAD + defs + GLSL_LIGHT + `
 uniform sampler2DArray uTex0;
-in vec3 vW; in vec3 vN; in vec3 vUV; in vec4 vCol; in float vFade;
+in vec3 vW; in vec3 vN; in vec3 vUV; in vec4 vCol; in float vFade; uniform float uPre;
 out vec4 oCol;
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
 void main(){
@@ -2933,8 +3002,11 @@ void main(){
 #ifdef SHADOW
   if(a < thr) discard; oCol = vec4(0.);
 #else
-  if(vFade < .99 && ign(gl_FragCoord.xy) > vFade) discard;
-  if(uMisc.x > .5){ a = clamp((a - thr)/max(fwidth(a), .002) + .5, 0., 1.); if(a < .03) discard; } else { if(a < thr) discard; a = 1.; }
+#ifdef BAKE
+  if(a < thr) discard;
+#else
+  if(uPre > .5){ if(a < thr || vFade < .99 && ign(gl_FragCoord.xy) > vFade) discard; if(uPre < 1.5){ oCol = vec4(0.); return; } } // uPre：1 只留深度、0 深度已畫好只上色、2 一次畫完
+#endif
   vec3 base = t.rgb * vCol.rgb*vCol.rgb*1.7;
   base = mix(vec3(dot(base, vec3(.3,.58,.12)))*vec3(1.05,1.,.84), base, mix(.7, .78, opaque)); // 葉色彩度收斂
 #ifdef BAKE
@@ -2947,7 +3019,7 @@ void main(){
   float back = pow(max(dot(-V, uSun.xyz), 0.), 4.) * (1.-opaque);
   vec3 lit = base * (uSunCol.rgb * wrap * sh + ambientL(n) * mix(.8, 1.05, wrap));
   lit += base * vec3(1.15, 1.15, .5) * back * .38 * uSunCol.rgb * sh;
-  oCol = vec4(fogged(lit, vW), a);
+  oCol = vec4(fogged(lit, vW), 1.);
 #endif
 #endif
 }`;
@@ -2967,8 +3039,7 @@ in vec3 vW; in vec2 vQ; in vec3 vR; in vec3 vT; in vec4 vB; out vec4 oCol;
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
 void main(){
   vec4 t = texture(uTex0, vec3(vQ, vB.x));
-  if(t.a < .38) discard;
-  if(vB.z < .99 && ign(gl_FragCoord.xy) > vB.z) discard;
+  if(t.a < .38 || vB.z < .99 && ign(gl_FragCoord.xy) > vB.z) discard;
   vec3 base = t.rgb/max(t.a, .3) * mix(vec3(.86,.9,.86), vec3(1.1,1.07,1.02), vB.y);
   vec3 n = normalize(vR*(vQ.x-.5)*1.7 + vec3(0.,1.,0.)*(vQ.y-.4)*1.5 + vT*.5);
   float wrap = max((dot(n, uSun.xyz) + .42)/1.42, 0.);
@@ -2979,6 +3050,8 @@ void main(){
   oCol = vec4(fogged(lit, vW), 1.);
 }`;
 
+// 5、6 號屬性（每棵樹的位置、大小、方向、色調）從目前綁定的緩衝區第 o 個位元組開始讀
+const vegAt = o => { gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, o); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, o + 16); };
 // ── 網格產生器
 class VB {
   constructor() { this.p = []; this.n = []; this.t = []; this.c = []; this.i = []; }
@@ -2987,11 +3060,7 @@ class VB {
   build() {
     const m = mkVAO([{ loc: 0, data: new Float32Array(this.p), size: 3 }, { loc: 1, data: new Float32Array(this.n), size: 3 }, { loc: 2, data: new Float32Array(this.t), size: 3 },
     { loc: 3, data: new Uint8Array(this.c), size: 4, type: gl.UNSIGNED_BYTE, norm: true }], new Uint16Array(this.i));
-    m.instBuf = gl.createBuffer(); m.instCap = 0;
-    gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.instBuf);
-    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(5, 1);
-    gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(6, 1);
-    gl.bindVertexArray(null);
+    gl.bindVertexArray(m.vao); for (const a of [5, 6]) { gl.enableVertexAttribArray(a); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null); // 每棵樹的位置由 vegAt 指定
     let R = 0, H = 0; for (let k = 0; k < this.p.length; k += 3) { R = Math.max(R, Math.hypot(this.p[k], this.p[k + 2])); H = Math.max(H, this.p[k + 1]); }
     m.R = Math.max(R, H / 2) * 1.03; m.H = H;
     return m;
@@ -3183,16 +3252,16 @@ const SPECIES = {
 };
 const SP_ID = {};
 function buildVegMeshes() {
-  const L0 = { n: 1, s: 1, sides: 6 }, L1 = { n: 0.36, s: 1.5, sides: 4 };
+  const L0 = { n: 1, s: 1, sides: 6 }, L1 = { n: 0.36, s: 1.5, sides: 4 }, LS = { n: 0.22, s: 1.35, sides: 3 }, LC = { n: 0.36, s: 1.45, sides: 3 }; // LS：投影用。葉片疊 4～5 層影子就是實的，疊再多只是重複塗同一塊
   let seed = 100;
   for (const name in SPECIES) {
     SP_ID[name] = [];
     const nv = (name === 'shrub' || name === 'banana' || name === 'sisal') ? 2 : 3;
     for (let v = 0; v < nv; v++) {
       seed += 7;
-      const a = SPECIES[name](mulberry32(seed), L0).build(), b = SPECIES[name](mulberry32(seed), L1).build();
+      const a = SPECIES[name](mulberry32(seed), L0).build(), b = SPECIES[name](mulberry32(seed), L1).build(), c = SPECIES[name](mulberry32(seed), name === 'casuarina' ? LC : LS).build(); // 木麻黃枝葉本來就稀，影子不能再減
       SP_ID[name].push(VEG.sv.length);
-      VEG.sv.push({ name, lod0: a, lod1: b, R: a.R, layer: VEG.sv.length, n0: 0, n1: 0, d0: new Float32Array(256 * 8), d1: new Float32Array(1024 * 8), noBill: ['shrub', 'scrub', 'rock', 'sisal'].includes(name) });
+      VEG.sv.push({ name, lod0: a, lod1: b, lodS: c, R: a.R, layer: VEG.sv.length, n0: 0, n1: 0, d0: new Float32Array(256 * 8), d1: new Float32Array(1024 * 8), noBill: ['shrub', 'scrub', 'rock', 'sisal'].includes(name) });
     }
   }
   // 遠景貼片（impostor）烘焙
@@ -3207,17 +3276,17 @@ function buildVegMeshes() {
   const P = useProg(PROGS.veg_bake); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY);
   gl.uniform4f(P.u('uFade'), 1e8, 2e8, 0, 0); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0);
   gl.viewport(0, 0, S, S); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
-  const vp = M4.create(), d = REN.uboData, inst = new Float32Array([0, 0, 0, 1, 0, 0.5, 1, 0]);
+  const vp = M4.create(), d = REN.uboData, one = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, one); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 1, 0, 0.5, 1, 0]), gl.STATIC_DRAW);
   for (let k = 0; k < n; k++) {
     const sv = VEG.sv[k], R = sv.R;
     gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, k);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     M4.ortho(vp, -R, R, 0, 2 * R, -2 * R, 2 * R);
     d.fill(0); d.set(vp, 0); gl.bindBuffer(gl.UNIFORM_BUFFER, REN.ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, d);
-    gl.bindVertexArray(sv.lod0.vao); gl.bindBuffer(gl.ARRAY_BUFFER, sv.lod0.instBuf); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(sv.lod0.vao); vegAt(0);
     gl.drawElementsInstanced(gl.TRIANGLES, sv.lod0.count, gl.UNSIGNED_SHORT, 0, 1);
   }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(rb);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(rb); gl.deleteBuffer(one);
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   VEG.impTex = tex;
   // billboard quad
@@ -3371,7 +3440,7 @@ function placeVegetation() {
       if (VEG.cover[key].tint) for (let a = data.length / 8 - 1; a > 0; a--) { const b = (R() * (a + 1)) | 0; for (let q = 0; q < 8; q++) { const t = data[a * 8 + q]; data[a * 8 + q] = data[b * 8 + q]; data[b * 8 + q] = t; } } ng += data.length / 8;
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       // 重用網格的頂點緩衝
-      mesh.bufs.forEach((b, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); const loc = k; const sz = [3, 3, 3, 4][k]; gl.enableVertexAttribArray(loc); if (k === 3) gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 0, 0); else gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0); });
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vb); bindLayout(mesh.I);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ib);
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(5, 1);
@@ -3390,21 +3459,35 @@ function vegPush(sv, lod, x, y, z, sc, rot, tint, fade) {
   const o = n * 8; d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = sc; d[o + 4] = rot; d[o + 5] = tint; d[o + 6] = fade; d[o + 7] = 0;
   if (lod) sv.n1 = n + 1; else sv.n0 = n + 1;
 }
-function vegFlush(P, shadow) {
+const vegLod = (sv, lod, sh) => sh ? sv.lodS : lod ? sv.lod1 : sv.lod0;
+// 所有樹種的位置合成一份、一次上傳（分三十幾次傳，樹林裡每幀多花 2 毫秒）；六個緩衝區輪流用，不必等上一次的畫完
+const VI = { d: new Float32Array(16384), b: [], k: 0 };
+function vegUpload() {
+  let o = 0;
+  for (const sv of VEG.sv) for (let lod = 0; lod < 2; lod++) {
+    const n = (lod ? sv.n1 : sv.n0) * 8; if (!n) continue;
+    if (o + n > VI.d.length) { const d = new Float32Array((o + n) * 2); d.set(VI.d); VI.d = d; }
+    VI.d.set((lod ? sv.d1 : sv.d0).subarray(0, n), o); o += n;
+  }
+  const k = VI.k = (VI.k + 1) % 6; gl.bindBuffer(gl.ARRAY_BUFFER, VI.b[k] || (VI.b[k] = gl.createBuffer())); if (o) gl.bufferData(gl.ARRAY_BUFFER, VI.d.subarray(0, o), gl.DYNAMIC_DRAW);
+}
+// first：剛上傳完的第一趟，順便指定各樹種從哪裡讀；last：最後一趟，清掉清單
+function vegDraw(first, last, sh) {
+  let o = 0;
   for (const sv of VEG.sv) {
     for (let lod = 0; lod < 2; lod++) {
       const n = lod ? sv.n1 : sv.n0; if (!n) continue;
-      const m = lod ? sv.lod1 : sv.lod0, d = lod ? sv.d1 : sv.d0;
-      gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.instBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, d.subarray(0, n * 8), gl.DYNAMIC_DRAW);
+      const m = vegLod(sv, lod, sh); gl.bindVertexArray(m.vao); if (first) { vegAt(o); o += n * 32; }
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, n);
       REN.stats.tris += m.count / 3 * n;
     }
-    sv.n0 = 0; sv.n1 = 0;
+    if (last) { sv.n0 = 0; sv.n1 = 0; }
   }
 }
-function drawVegMain(phase) {
-  if (phase !== 1) return;
+let vegBn = 0;
+function drawVegMain(phase) { if (phase) vegColor(); else vegDepth(); }
+// 樹葉前後重疊很多層：地形之前先只畫深度（便宜），被樹遮住的地面、後面的葉片就都不必計算光影
+function vegDepth() {
   const q = REN.q, pl = CAM.planes, cp = CAM.pos;
   const near2 = q.treeNear * q.treeNear, mid2 = q.treeMid * q.treeMid, far = q.treeFar, far2 = far * far;
   let bn = 0; const bd = VEG.billData;
@@ -3428,12 +3511,15 @@ function drawVegMain(phase) {
       }
     }
   }
-  gl.disable(gl.CULL_FACE);
-  const a2c = !!REN.msaa; if (a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-  let P = useProg(PROGS.veg); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY);
-  gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0);
-  gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0);
-  vegFlush(P);
+  vegBn = bn; const P = vegStart(); vegUpload();
+  gl.uniform1f(P.u('uPre'), 1); gl.colorMask(false, false, false, false); vegDraw(true, false); gl.colorMask(true, true, true, true); gl.enable(gl.CULL_FACE);
+}
+function vegStart() { gl.disable(gl.CULL_FACE); const P = useProg(PROGS.veg); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY); gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0); return P; }
+// 第二趟：樹木只替最前面、真正看得到的那一片上色；接著是草叢、茶樹與遠景貼片
+function vegColor() {
+  const q = REN.q, pl = CAM.planes, cp = CAM.pos, bn = vegBn, bd = VEG.billData; let P = vegStart();
+  gl.uniform1f(P.u('uPre'), 0); gl.depthMask(false); gl.depthFunc(gl.EQUAL); vegDraw(false, true);
+  gl.uniform1f(P.u('uPre'), 2); gl.depthMask(true); gl.depthFunc(gl.LESS);
   // 地被
   const fades = { grass: [q.grass * 0.55, q.grass], grass2: [q.grass * 1.2, q.grass * 2], crop: [q.crop * 0.75, q.crop] };
   for (const key in VEG.cover) {
@@ -3453,42 +3539,41 @@ function drawVegMain(phase) {
     gl.bindVertexArray(VEG.bill.vao); gl.bindBuffer(gl.ARRAY_BUFFER, VEG.bill.instBuf); gl.bufferData(gl.ARRAY_BUFFER, bd.subarray(0, bn * 8), gl.DYNAMIC_DRAW);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, bn);
   }
-  if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   gl.enable(gl.CULL_FACE);
   VEG.stats.bill = bn;
 }
-function drawVegShadow(ci, C) {
-  const rad = C[3], lim = rad + (ci ? 60 : 85), lim2 = lim * lim;
+function drawVegShadow(ci, part, n) { // 樹種平均分給 n 份
+  const far = ci & 1;
   for (const ch of VEG.chunks) {
-    const dc = Math.hypot(ch.cx - C[0], ch.cz - C[2]); if (dc - ch.r > lim) continue;
+    if (!shadowSees(ci, ch.cx, ch.cy, ch.cz, ch.r)) continue;
     const t = ch.trees;
     for (let k = 0; k < t.length; k += 7) {
-      const dx = t[k] - C[0], dz = t[k + 2] - C[2]; if (dx * dx + dz * dz > lim2) continue;
-      const sv = VEG.sv[t[k + 6]]; if (ci && sv.noBill) continue;
+      if (t[k + 6] % n !== part) continue;
+      const sv = VEG.sv[t[k + 6]]; if (far && sv.noBill) continue;
+      const rr = sv.R * t[k + 3]; if (!shadowSees(ci, t[k], t[k + 1] + rr, t[k + 2], rr * 1.25)) continue;
       vegPush(sv, 1, t[k], t[k + 1], t[k + 2], t[k + 3], t[k + 4], t[k + 5], 1);
     }
   }
   gl.disable(gl.CULL_FACE);
   const P = useProg(PROGS.veg_sh); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0);
   gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0);
-  vegFlush(P, true);
-  if (!ci) { // 近層：茶樹列也投影
+  vegUpload(); vegDraw(true, true, true);
+  if (!far && part === 1 % n) { // 近層：茶樹列也投影
     gl.uniform4f(P.u('uFade'), 1e8, 2e8, 0, 0);
-    for (const ch of VEG.chunks) { const cv = ch.cover.tea; if (!cv) continue; const dc = Math.hypot(ch.cx - C[0], ch.cz - C[2]); if (dc - 110 > lim) continue; gl.bindVertexArray(cv.vao); gl.drawElementsInstanced(gl.TRIANGLES, cv.count, gl.UNSIGNED_SHORT, 0, cv.n); }
+    for (const ch of VEG.chunks) { const cv = ch.cover.tea; if (!cv || !shadowSees(ci, ch.cx, ch.cy, ch.cz, 110)) continue; gl.bindVertexArray(cv.vao); gl.drawElementsInstanced(gl.TRIANGLES, cv.count, gl.UNSIGNED_SHORT, 0, cv.n); }
   }
   gl.enable(gl.CULL_FACE);
 }
 
 // ==== 11_props.js ====
 // ───────────────────────── 地標、建物、護欄、標誌 ─────────────────────────
-const PROPS = { chunks: [], detail: [], plan: [], CH: 30, DCH: 20 };
+const PROPS = { chunks: [], detail: [], plan: [], CH: 30, DCH: 10 };
 // 小東西（機車、路人、鐵窗、攤位食物）放進 40 m 一段的細節網格，各做精細與簡化兩份：近處畫精細版、稍遠畫簡化版、更遠不畫
 function detail(mb, R, fn) {
   const D = mb.dt; if (!D) { fn(mb, R); return; }
   const rec = []; let i = 0; D.hi.m = D.lo.m = mb.m;
   fn(D.hi, () => { const v = R(); rec.push(v); return v; }); fn(D.lo, () => rec[i++]); D.hi.m = D.lo.m = null; // 兩份用同一組亂數
 }
-const _pm = M4.create();
 function frameM(x, y, z, fx, fz) { return M4.fromBasis(M4.create(), fz, 0, -fx, 0, 1, 0, fx, 0, fz, x, y, z); }
 function roadFrame(s, d, face /* 1: 面向來車, 2: 面向道路, 0: 順向 */, yOff = 0) {
   const t = trackAt(s, {}), x = t.x + t.nx * d, z = t.z + t.nz * d, sg = d < 0 ? -1 : 1;
@@ -3562,22 +3647,24 @@ function person(mb, R, x, z, ry, o = {}) {
 }
 // 機車（車頭朝 +Z）
 function scooter(mb, R, x, z, ry) {
-  const m0 = subM(mb, x, 0, z, ry);
+  const m0 = subM(mb, x, 0, z, ry), lo = mb.lo; // 停放的機車數量很多：遠看的簡化版只留輪廓
   const pal = [[0.85, 0.85, 0.83], [0.08, 0.08, 0.09], [0.6, 0.08, 0.08], [0.15, 0.3, 0.6], [0.55, 0.57, 0.6], [0.9, 0.82, 0.62], [0.35, 0.55, 0.4]], c = pal[R() * pal.length | 0];
   mb.lay(-1);
-  mb.col(0.03, 0.03, 0.03, 1); for (const wz of [0.6, -0.55]) mb.ellipsoid(0, 0.2, wz, 0.05, 0.2, 0.2, 12, 6);
-  mb.col(0.5, 0.5, 0.52, 0.3); for (const wz of [0.6, -0.55]) mb.ellipsoid(0, 0.2, wz, 0.055, 0.1, 0.1, 10, 5);
-  mb.col(0.12, 0.12, 0.12, 1); mb.box(0, 0.3, 0.02, 0.15, 0.035, 0.32);
+  mb.col(0.03, 0.03, 0.03, 1); for (const wz of [0.6, -0.55]) mb.ellipsoid(0, 0.2, wz, 0.05, 0.2, 0.2, 10, 6);
+  if (!lo) { mb.col(0.5, 0.5, 0.52, 0.3); for (const wz of [0.6, -0.55]) mb.ellipsoid(0, 0.2, wz, 0.055, 0.1, 0.1, 6, 4); }
+  mb.col(0.12, 0.12, 0.12, 1); mb.box(0, 0.3, 0.02, 0.15, 0.035, 0.32, 0, 1 | 2 | 4 | 16 | 32 | 64);
   mb.col(c[0], c[1], c[2], 0.6);
-  mb.ellipsoid(0, 0.5, -0.42, 0.19, 0.2, 0.42, 14, 8);
-  mb.ellipsoid(0, 0.62, 0.48, 0.16, 0.36, 0.1, 12, 7);
-  mb.ellipsoid(0, 0.34, 0.6, 0.06, 0.06, 0.18, 8, 4);
-  mb.col(0.05, 0.05, 0.05, 1); mb.ellipsoid(0, 0.72, -0.34, 0.15, 0.055, 0.36, 12, 6);
-  mb.col(0.08, 0.08, 0.08, 1); mb.cyl(0, 0.62, 0.55, 0.025, 0.025, 0.42, 6, true); mb.box(0, 1.04, 0.55, 0.33, 0.018, 0.018);
-  mb.col(c[0], c[1], c[2], 0.6); mb.ellipsoid(0, 1.0, 0.58, 0.13, 0.07, 0.08, 10, 5);
-  mb.col(0.95, 0.95, 0.9, 0.3); mb.ellipsoid(0, 1.0, 0.655, 0.06, 0.035, 0.015, 8, 4);
-  mb.col(0.8, 0.15, 0.05, 0.3); mb.box(0, 0.6, -0.84, 0.08, 0.025, 0.01);
-  mb.col(0.5, 0.5, 0.52, 0.3); for (const sx of [-1, 1]) { mb.box(sx * 0.2, 1.12, 0.52, 0.006, 0.08, 0.006); mb.box(sx * 0.22, 1.21, 0.52, 0.04, 0.025, 0.006); }
+  mb.ellipsoid(0, 0.5, -0.42, 0.19, 0.2, 0.42, 12, 7);
+  mb.ellipsoid(0, 0.62, 0.48, 0.16, 0.36, 0.1, 10, 7);
+  if (!lo) mb.ellipsoid(0, 0.34, 0.6, 0.06, 0.06, 0.18, 6, 4);
+  mb.col(0.05, 0.05, 0.05, 1); mb.ellipsoid(0, 0.72, -0.34, 0.15, 0.055, 0.36, 10, 5);
+  mb.col(0.08, 0.08, 0.08, 1); if (!lo) mb.cyl(0, 0.62, 0.55, 0.025, 0.025, 0.42, 5, true); mb.box(0, 1.04, 0.55, 0.33, 0.018, 0.018, 0, 4 | 16 | 32 | 64);
+  mb.col(c[0], c[1], c[2], 0.6); mb.ellipsoid(0, 1.0, 0.58, 0.13, 0.07, 0.08, 9, 5);
+  if (!lo) {
+    mb.col(0.95, 0.95, 0.9, 0.3); mb.ellipsoid(0, 1.0, 0.655, 0.06, 0.035, 0.015, 6, 4);
+    mb.col(0.8, 0.15, 0.05, 0.3); mb.box(0, 0.6, -0.84, 0.08, 0.025, 0.01);
+    mb.col(0.5, 0.5, 0.52, 0.3); for (const sx of [-1, 1]) { mb.box(sx * 0.2, 1.12, 0.52, 0.006, 0.08, 0.006, 0, 1 | 2 | 16 | 32 | 64); mb.box(sx * 0.22, 1.21, 0.52, 0.04, 0.025, 0.006); }
+  }
   mb.m = m0;
 }
 // 鐵窗（外推式鐵窗與遮雨小頂）＋冷氣室外機，對齊立面貼圖的窗位
@@ -3587,17 +3674,17 @@ function windowExtras(mb, R, w, floors, fh, bays) {
     const cx = -w / 2 + (b + 0.5) * bw, y0 = f * fh + 0.277 * fh, y1 = f * fh + 0.66 * fh, hx = bw * 0.375, dz = 0.32;
     if (R() < 0.6) {
       mb.lay(-1).col(gc[0], gc[1], gc[2], 0.3);
-      mb.box(cx, y0, dz / 2, hx + 0.02, 0.02, dz / 2 + 0.02); mb.box(cx, y1, dz / 2, hx + 0.02, 0.02, dz / 2 + 0.02);
-      for (const sx of [-1, 1]) { mb.box(cx + sx * hx, (y0 + y1) / 2, dz, 0.018, (y1 - y0) / 2, 0.018); mb.box(cx + sx * hx, (y0 + y1) / 2, dz / 2, 0.012, 0.012, dz / 2); }
-      const nb = Math.max(5, Math.round(hx * 2 / 0.13)); for (let i = 1; i < nb; i++) mb.box(cx - hx + i * hx * 2 / nb, (y0 + y1) / 2, dz, 0.007, (y1 - y0) / 2, 0.007);
-      mb.box(cx, (y0 + y1) / 2, dz, hx, 0.008, 0.008);
+      mb.box(cx, y0, dz / 2, hx + 0.02, 0.02, dz / 2 + 0.02, 0, 31 | 64); mb.box(cx, y1, dz / 2, hx + 0.02, 0.02, dz / 2 + 0.02, 0, 31 | 64); // 31＝不畫貼牆的背面
+      for (const sx of [-1, 1]) { mb.box(cx + sx * hx, (y0 + y1) / 2, dz, 0.018, (y1 - y0) / 2, 0.018, 0, 1 | 2 | 16 | 32 | 64); mb.box(cx + sx * hx, (y0 + y1) / 2, dz / 2, 0.012, 0.012, dz / 2, 0, 15 | 64); }
+      const nb = Math.max(5, Math.round(hx * 2 / 0.13)); for (let i = 1; i < nb; i++) mb.box(cx - hx + i * hx * 2 / nb, (y0 + y1) / 2, dz, 0.007, (y1 - y0) / 2, 0.007, 0, 1 | 2 | 16 | 64);
+      mb.box(cx, (y0 + y1) / 2, dz, hx, 0.008, 0.008, 0, 4 | 8 | 16 | 64);
       if (R() < 0.7) { const rc = R() < 0.5 ? [0.25, 0.45, 0.62] : [0.72, 0.72, 0.7]; mb.lay(PL.CORR).col(rc[0], rc[1], rc[2], 0.6); mb.q4([cx - hx - 0.1, y1 + 0.02, dz + 0.12], [cx + hx + 0.1, y1 + 0.02, dz + 0.12], [cx + hx + 0.1, y1 + 0.22, -0.02], [cx - hx - 0.1, y1 + 0.22, -0.02], 0, 0, hx, 0.3); }
     }
     if (R() < 0.55) {
       const ax = cx + 0.295 * bw, ay = f * fh + 0.15 * fh, aw = bw * 0.095;
-      mb.lay(-1).col(0.84, 0.85, 0.82, 1); mb.box(ax, ay, 0.17, aw, 0.27, 0.15);
-      { const m0 = subM(mb, ax - aw * 0.22, ay, 0.322); mb.m = M4.mul(M4.create(), mb.m, M4.rotX(M4.create(), PI / 2)); mb.col(0.22, 0.23, 0.23, 1); mb.cyl(0, -0.005, 0, 0.17, 0.17, 0.01, 14, true); mb.m = m0; }
-      mb.col(0.5, 0.5, 0.5, 0.3); mb.box(ax, ay - 0.3, 0.17, aw + 0.03, 0.015, 0.17);
+      mb.lay(-1).col(0.84, 0.85, 0.82, 1); mb.box(ax, ay, 0.17, aw, 0.27, 0.15, 0, 31 | 64);
+      { const m0 = subM(mb, ax - aw * 0.22, ay, 0.322); mb.m = M4.mul(M4.create(), mb.m, M4.rotX(M4.create(), PI / 2)); mb.col(0.22, 0.23, 0.23, 1); mb.cyl(0, -0.005, 0, 0.17, 0.17, 0.01, 12, true); mb.m = m0; }
+      mb.col(0.5, 0.5, 0.5, 0.3); mb.box(ax, ay - 0.3, 0.17, aw + 0.03, 0.015, 0.17, 0, 31 | 64);
     }
   }
 }
@@ -3621,7 +3708,7 @@ function townhouse(mb, R, w, d, floors, opt = {}) {
   // 頂樓：鐵皮加蓋、水塔
   const RC = [[0.2, 0.42, 0.62], [0.24, 0.5, 0.36], [0.62, 0.22, 0.18], [0.7, 0.7, 0.72]];
   if (R() < 0.62) { const c = RC[R() * 4 | 0], m0 = subM(mb, 0, 0, -d * 0.58); mb.lay(PL.CORR).col(c[0], c[1], c[2], 0.6); mb.box(0, H + 1.2, 0, w / 2 - 0.35, 1.2, d * 0.32, 2, 1 | 2 | 16 | 32); roofGable(mb, w - 0.7, d * 0.64, H + 2.4, 0.75, PL.CORR, 0.35); mb.m = m0; }
-  mb.lay(PL.STEEL).col(0.85, 0.87, 0.9, 0.3); mb.cyl(w / 2 - 1, H + 0.7, -1.4, 0.55, 0.55, 1.3, 12, true); mb.lay(-1).col(0.5, 0.5, 0.5, 0.3); for (const [ox, oz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) mb.box(w / 2 - 1 + ox, H + 0.35, -1.4 + oz, 0.03, 0.36, 0.03);
+  mb.lay(PL.STEEL).col(0.85, 0.87, 0.9, 0.3); mb.cyl(w / 2 - 1, H + 0.7, -1.4, 0.55, 0.55, 1.3, 12, true, true); mb.lay(-1).col(0.5, 0.5, 0.5, 0.3); for (const [ox, oz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) mb.box(w / 2 - 1 + ox, H + 0.35, -1.4 + oz, 0.03, 0.36, 0.03);
   if (floors > 1 && !balc) detail(mb, R, (m, r) => windowExtras(m, r, w, floors, fh, bays));
   // 騎樓下停放的機車、門口的路人（墾丁路線不放路人，只保留停放的機車）
   const people = !kt;
@@ -3864,27 +3951,32 @@ function buildProps() {
   for (let i = 40; i < TR.n - 20; i += 22) { const s = i * DS, zid = zoneOf(s).id; if (!(zoneOf(s).poles || ['plateau', 'tea', 'town', 'city', 'pine', 'tunnel', 'hengshan'].includes(zid)) || inJunction(s, 14) || ROUTE.bridge(s) > 0.1) continue;
     const f = roadFrame(s, TR.hw[i] + BARRIER_OFF + 1.9, 0); const gi = gridIdx(f.x, f.z); if (gi >= 0 && (TG.MASK[gi] & 2)) continue; f.m[13] = groundY(f.x, f.z); const mb = mbAt(s); mb.m = f.m;
     mb.lay(PL.CONC).col(0.72, 0.71, 0.69, 1); mb.cyl(0, -0.5, 0, 0.17, 0.11, 9.5, 8, true); mb.lay(-1).col(0.4, 0.4, 0.4, 0.3); mb.box(0, 8.4, 0, 0.9, 0.05, 0.05); mb.box(0, 7.6, 0, 0.6, 0.04, 0.04);
-    if (i % 88 === 40) { mb.col(0.5, 0.52, 0.54, 0.3); mb.cyl(0.35, 6.2, 0, 0.26, 0.26, 0.8, 8, true); } mb.m = null; }
-  for (let k = 0; k < nCh; k++) { if (!mbs[k] || !mbs[k].nv) continue; const m = mbs[k].build(); PROPS.chunks.push(m); }
-  PROPS.detail = []; for (const D of dts) if (D && D.hi.nv) PROPS.detail.push({ hi: D.hi.build(), lo: D.lo.build() });
+    if (i % 88 === 40) { mb.col(0.5, 0.52, 0.54, 0.3); mb.cyl(0.35, 6.2, 0, 0.26, 0.26, 0.8, 8, true, true); } mb.m = null; }
+  const A = [new Arena(), new Arena(), new Arena()]; // 主體、近看細節、遠看細節各合成一個大緩衝區
+  for (let k = 0; k < nCh; k++) { if (!mbs[k] || !mbs[k].nv) continue; PROPS.chunks.push(mbs[k].pack(A[0])); mbs[k] = null; }
+  PROPS.detail = []; dts.forEach((D, k) => { if (D && D.hi.nv) PROPS.detail.push({ hi: D.hi.pack(A[1]), lo: D.lo.pack(A[2]) }); dts[k] = null; });
+  PROPS.mesh = A.map(a => a.build());
 }
-const _pv = [];
-const drawChunk = c => { gl.bindVertexArray(c.vao); gl.drawElements(gl.TRIANGLES, c.count, c.itype, 0); };
+const _pv = [[], [], []];
+// 畫一段索引 [a, b)
+const drawPart = (m, a, b) => { if (b > a) { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, b - a, m.itype, a * (m.itype === gl.UNSIGNED_INT ? 4 : 2)); } };
+// 畫出 _pv 裡各段的第 a～b 類三角形（類別見 MB._sort）
+function drawPv(a, b) { for (const k of [1, 2, 0]) if (_pv[k].length) { for (let g = a; g <= b; g++) for (const c of _pv[k]) runAdd(c.g[g * 2], c.g[g * 2 + 1]); runDraw(PROPS.mesh[k]); } }
 function drawProps(phase) {
   if (phase !== 0) return;
-  useProg(PROGS.static); bindTex(0, TEX.prop, gl.TEXTURE_2D_ARRAY); gl.disable(gl.CULL_FACE);
-  const cp = CAM.pos, D = REN.q.detail, seen = c => sphereInFrustum(CAM.planes, c.cx, c.cy, c.cz, c.r); _pv.length = 0;
-  for (const c of PROPS.detail) { const h = c.hi, d = Math.hypot(h.cx - cp[0], h.cz - cp[2]) - h.r; if (d > D[1] || !seen(h)) continue; const m = d < D[0] ? h : c.lo; m.cd = d; _pv.push(m); }
-  for (const c of PROPS.chunks) { c.cd = Math.hypot(c.cx - cp[0], c.cz - cp[2]) - c.r; if (c.cd < 1600 && seen(c)) _pv.push(c); }
-  _pv.sort((a, b) => a.cd - b.cd); // 由近到遠畫，被遮住的部分不必著色
-  for (const c of _pv) { drawChunk(c); REN.stats.tris += c.count / 3; }
-  gl.enable(gl.CULL_FACE);
+  useProg(PROGS.static); bindTex(0, TEX.prop, gl.TEXTURE_2D_ARRAY);
+  const cp = CAM.pos, D = REN.q.detail, seen = c => sphereInFrustum(CAM.planes, c.cx, c.cy, c.cz, c.r), dist = c => Math.hypot(c.cx - cp[0], c.cz - cp[2]) - c.r; for (const l of _pv) l.length = 0;
+  for (const { hi, lo } of PROPS.detail) { const d = dist(hi); if (d > D[1] || !seen(hi)) continue; if (d < D[0]) _pv[1].push(hi); else if (lo) _pv[2].push(lo); }
+  for (const c of PROPS.chunks) if (dist(c) < 1600 && seen(c)) _pv[0].push(c);
+  gl.enable(gl.CULL_FACE); drawPv(0, 1); gl.disable(gl.CULL_FACE); drawPv(2, 3); gl.enable(gl.CULL_FACE);
 }
-function drawPropsShadow(ci, C) {
-  useProg(PROGS.sh_static); gl.disable(gl.CULL_FACE);
-  for (const c of PROPS.chunks) if (Math.hypot(c.cx - C[0], c.cz - C[2]) - c.r < C[3] + 60) drawChunk(c);
-  if (!ci) for (const c of PROPS.detail) if (Math.hypot(c.hi.cx - C[0], c.hi.cz - C[2]) - c.hi.r < C[3] + 12) drawChunk(c.lo);
-  gl.enable(gl.CULL_FACE);
+const propsTurn = (ci, part, n) => part === (ci & 1 ? 6 : 0) % n; // 建物、護欄、障礙物的影子在哪一份畫
+function drawPropsShadow(ci, part, n) {
+  if (!propsTurn(ci, part, n)) return;
+  useProg(PROGS.sh_static); gl.disable(gl.CULL_FACE); for (const l of _pv) l.length = 0;
+  for (const c of PROPS.chunks) if (shadowSees(ci, c.cx, c.cy, c.cz, c.r)) _pv[0].push(c);
+  if (!(ci & 1)) for (const { lo } of PROPS.detail) if (lo && shadowSees(ci, lo.cx, lo.cy, lo.cz, lo.r)) _pv[2].push(lo);
+  drawPv(1, 2); gl.enable(gl.CULL_FACE);
 }
 
 // ==== 11b_landmarks.js ====
@@ -4163,15 +4255,19 @@ vec3 deformCar(vec3 p){
   }
   return q;
 }`;
-const CAR_VS = GLSL_HEAD + CAR_DEFORM + `
+// 零件與半透明層可一次畫多份（四個車輪、全部車底陰影）：uMulti＝uInst 的起點＋1，0 表示用 uModel
+const CAR_VS = part => GLSL_HEAD + (part ? `
+uniform mat4 uInst[8]; uniform int uMulti; out vec2 vI;
+#define MODEL (uMulti > 0 ? uInst[max(gl_InstanceID + uMulti - 1, 0)] : uModel)
+` : '\n#define MODEL uModel\n') + CAR_DEFORM + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aUV; layout(location=3) in vec4 aCol; layout(location=4) in vec4 aExt;
 uniform mat4 uModel;
 out vec3 vW; out vec3 vN; out vec3 vO; out vec3 vON; out vec3 vUV; out vec4 vCol; out vec4 vExt; out float vDent;
-void main(){ vec3 p = deformCar(aPos); vec4 w = uModel * vec4(p, 1.); vW = w.xyz; vN = mat3(uModel) * aNrm; vO = aPos; vON = aNrm; vUV = aUV; vCol = aCol; vExt = aExt; vDent = dentW; gl_Position = uViewProj * w; }`;
+void main(){ vec3 p = deformCar(aPos); mat4 M = MODEL; vec4 w = vec4((M * vec4(p, 1.)).xyz, 1.); vW = w.xyz; vN = mat3(M) * aNrm; vO = aPos; vON = aNrm; vUV = aUV; vCol = aCol; vExt = aExt; vDent = dentW; gl_Position = uViewProj * w;${part ? ' vI = vec2(M[0].w, M[1].w);' : ''} }`;
 // 模式 uP.x：0 車身、1 車輪、2 零件／內裝／車主、4 愛心、5 車窗玻璃、6 燈殼外罩、7 旋轉模糊的輪面、8 車底接地陰影
 // 依用途拆成三個較小的著色器（PART 0 車身、1 零件／車輪／內裝／車主／愛心、2 半透明層），可同時編譯，開機快很多
 const CAR_FS = part => GLSL_HEAD + GLSL_LIGHT + '#define PART ' + part + `
-in vec3 vW; in vec3 vN; in vec3 vO; in vec3 vON; in vec3 vUV; in vec4 vCol; in vec4 vExt; in float vDent; out vec4 oCol;
+in vec3 vW; in vec3 vN; in vec3 vO; in vec3 vON; in vec3 vUV; in vec4 vCol; in vec4 vExt; in float vDent; ${part ? 'in vec2 vI; ' : ''}out vec4 oCol;
 uniform mat4 uModel;
 uniform vec3 uBody, uAccent; uniform vec4 uP;   // 模式、內裝旗標、煞車、速度
 uniform float uInside; uniform vec4 uDmg; uniform sampler2D uTex0, uTex1;
@@ -4249,10 +4345,10 @@ void main(){
   mpp = max(length(dFdx(vO)), length(dFdy(vO))) + 1e-6;
   float dmg = uDmg.y;
 #if PART == 2
-  if(uP.x > 7.5){ // 接地陰影
-    float d = length(max(abs(vO.xz - vec2(0., .0)) - vec2(.6, uGeo.y + .45), 0.));
-    float w = exp(-dot(vec2(abs(vO.x) - .8, abs(vO.z) - uGeo.y)*vec2(5.5, 3.4), vec2(abs(vO.x) - .8, abs(vO.z) - uGeo.y)*vec2(5.5, 3.4)));
-    oCol = vec4(fogged(vec3(.004), vW), uP.y*clamp((1. - smoothstep(-.1, .55, d))*.62 + w*.4, 0., .86)); return;
+  if(uP.x > 7.5){ // 接地陰影：濃度與軸距半長放在矩陣最後一列
+    float d = length(max(abs(vO.xz - vec2(0., .0)) - vec2(.6, vI.y + .45), 0.));
+    float w = exp(-dot(vec2(abs(vO.x) - .8, abs(vO.z) - vI.y)*vec2(5.5, 3.4), vec2(abs(vO.x) - .8, abs(vO.z) - vI.y)*vec2(5.5, 3.4)));
+    oCol = vec4(fogged(vec3(.004), vW), vI.x*clamp((1. - smoothstep(-.1, .55, d))*.62 + w*.4, 0., .86)); return;
   }
   if(uP.x > 6.5){ // 輪輻旋轉模糊
     float r = vUV.y, st = texture(uNoise, vec2(r*9., .5)).r; vec3 c = vCol.rgb*(uSunCol.rgb*max(dot(n, uSun.xyz), 0.)*shadowAt(vW, n)*.8 + ambientL(n))*(.6 + .7*st) + envAt(reflect(-V, n), .5)*vCol.rgb*.5;
@@ -4536,14 +4632,14 @@ function buildLiveryTex() {
   TEX.livery = texFromCanvas(c, { wrap: gl.CLAMP_TO_EDGE });
 }
 function buildCarMeshes() {
-  buildPlateTex(); buildLiveryTex();
+  buildPlateTex(); buildLiveryTex(); CARM.wheelLow = buildCarWheel(0, 1);
   const far = Q4(0, [90, 90], [90.1, 90], [90.1, 90.1], [90, 90.1]);
   CARM.models = CAR_MODELS.map(sp => {
-    const S = carSurface(sp), C = carCabin(S), D = sp.dsg, K = buildCarKit(S, C), q = new Float32Array(56), qr = new Float32Array(7), ts = new Float32Array(24);
+    const S = carSurface(sp), C = carCabin(S), D = sp.dsg, K = buildCarKit(S, C), mid = buildCarBody(S, C, 2), low = buildCarBody(S, C, 1), q = new Float32Array(56), qr = new Float32Array(7), ts = new Float32Array(24);
     [D.gr, D.lw, D.ik, D.hl, D.ex, D.tl, D.tl2].forEach((Q, i) => { Q = Q || far; qr[i] = Q.r; Q.q.forEach((p, k) => { q[i * 8 + k * 2] = p[0]; q[i * 8 + k * 2 + 1] = p[1]; }); }); D.ts.forEach((t, i) => ts.set(t, i * 4));
-    return { sp, A: S.A, zw: S.zw, sill: D.sill || 0.15, q, qr, ts, nts: D.ts.length + (D.clad ? 10 : 0), hatch: sp.wing === 'roof' ? 1 : 0, cab: (C.top - 0.075 - 0.26) / 1.05, body: buildCarBody(S, C, 0), low: buildCarBody(S, C, 1), kit: K.kit, glass: K.glass, wing: K.wing, wheel: buildCarWheel(D.whl, 0) };
+    return { sp, A: S.A, zw: S.zw, sill: D.sill || 0.15, q, qr, ts, nts: D.ts.length + (D.clad ? 10 : 0), hatch: sp.wing === 'roof' ? 1 : 0, cab: (C.top - 0.075 - 0.26) / 1.05, body: buildCarBody(S, C, 0), mid, low, sh: carShadowMesh(mid, K.wing, S.zw, D.wid || 1), shLow: carShadowMesh(low, K.wing, S.zw, D.wid || 1), kit: K.kit, glass: K.glass, wheel: buildCarWheel(D.whl, 0) };
   });
-  CARM.wheelLow = buildCarWheel(0, 1); CARM.cabinD = buildCarCabin(true); CARM.cabin = buildCarCabin(false);
+  CARM.cabinD = buildCarCabin(true); CARM.cabin = buildCarCabin(false);
   { const mb = new MB(16); mb.lay(-1).col(0, 0, 0, 1); mb.q4([-1.25, 0.03, 2.55], [1.25, 0.03, 2.55], [1.25, 0.03, -2.55], [-1.25, 0.03, -2.55]); CARM.blob = mb.build(); }
   { const mb = new MB(2048), seg = 36; // 方向盤（XY 平面）：平底、碳纖維輻條、換檔燈
     const R = a => { const y = Math.sin(a) * 0.17; return [Math.cos(a) * 0.17, Math.max(y, -0.142)]; };
@@ -4615,21 +4711,24 @@ function carMatrix(c, out) {
 const DMG_MAX = 15;
 const _noDent = new Float32Array(40);
 function wreckOf(c) { const k = c.dmg || 0; return k >= DMG_MAX ? 1 : k >= DMG_MAX - 1 ? 0.85 : k >= DMG_MAX - 4 ? (k - (DMG_MAX - 5)) * 0.08 : 0; }
-function setDamageUniforms(c, P, deform) {
-  gl.uniform4fv(P.u('uDent[0]'), c.dents || _noDent);
-  gl.uniform4f(P.u('uDmg'), wreckOf(c), (c.dmg || 0) / DMG_MAX, deform ? 1 : 0, c.broken ? 1 : 0);
+function setDamageUniforms(c, P) {
+  const w = wreckOf(c), on = w > 0 || !!c.dents; if (on) gl.uniform4fv(P.u('uDent[0]'), c.dents || _noDent);
+  gl.uniform4f(P.u('uDmg'), w, (c.dmg || 0) / DMG_MAX, on ? 1 : 0, c.broken ? 1 : 0);
 }
-// 細節等級：2＝可看進車內的近車、1＝中距離（不透明玻璃、簡化車身）、0＝遠車
-function carLod(c) { const d = Math.hypot(c.x - CAM.pos[0], c.y - CAM.pos[1], c.z - CAM.pos[2]) * CAM.fov / 1.05, n = REN.q === QUALITY.high ? 32 : REN.q === QUALITY.med ? 24 : REN.q === QUALITY.low ? 13 : 0; return d < n ? 2 : d < n * 1.6 + 26 ? 1 : 0; }
+// 細節等級：3＝十公尺內、2＝可看進車內的近車、1＝中距離（不透明玻璃、簡化車身）、0＝遠車
+const carNear = () => REN.q === QUALITY.high ? 27 : REN.q === QUALITY.med ? 21 : REN.q === QUALITY.low ? 12 : 0;
+function carLod(c) { const d = c.ld = Math.hypot(c.x - CAM.pos[0], c.y - CAM.pos[1], c.z - CAM.pos[2]) * CAM.fov / 1.05, n = carNear(); return d < n ? (d < 10 ? 3 : 2) : d < n * 0.8 + 22 ? 1 : 0; }
 const drawM = m => { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); };
 function setCarUniforms(c, P, M, lod, inside) {
   const sp = M.sp, o = sp.opt;
   gl.uniform4f(P.u('uCab'), sp.cabF, sp.roofF, sp.roofR, sp.cabR); gl.uniform4f(P.u('uCab2'), sp.bpil, sp.cpil, M.hatch, M.nts); gl.uniform4f(P.u('uCarOpt'), o[0], o[1], o[2], o[3]);
-  gl.uniform4f(P.u('uGeo'), M.A, M.zw, M.sill, lod); gl.uniform4fv(P.u('uQ[0]'), M.q); gl.uniform1fv(P.u('uQr[0]'), M.qr); gl.uniform4fv(P.u('uTs[0]'), M.ts);
+  gl.uniform4f(P.u('uGeo'), M.A, M.zw, M.sill, Math.min(2, lod)); gl.uniform4fv(P.u('uQ[0]'), M.q); gl.uniform1fv(P.u('uQr[0]'), M.qr); gl.uniform4fv(P.u('uTs[0]'), M.ts);
   const i = (c.idx || 0) % 8, k = CAR_NUMS[i]; gl.uniform3f(P.u('uNum'), k / 10 | 0, k % 10, i); gl.uniform3fv(P.u('uBody'), c.liv.body); gl.uniform3fv(P.u('uAccent'), c.liv.accent); gl.uniform1f(P.u('uInside'), inside ? 1 + clamp((c.d || 0) + 20, 0, 40) / 100 : 0);
 }
-// 各車輪的座標；fn(i, 矩陣, 旋轉角)
-function eachWheel(c, M, fn) {
+const drawN = (m, n) => { gl.bindVertexArray(m.vao); gl.drawElementsInstanced(gl.TRIANGLES, m.count, m.itype, 0, n); };
+// 四個車輪的矩陣送進 uInst：0～3 不轉（碟盤、卡鉗），4～7 會轉（胎、輪圈）
+const _wi = new Float32Array(128), _whub = M4.create();
+function sendWheels(c, M, P) {
   const wr = wreckOf(c);
   for (let w = 0; w < 4; w++) {
     const front = w < 2, sx = (w & 1) ? -1 : 1;
@@ -4638,52 +4737,47 @@ function eachWheel(c, M, fn) {
     if (wr > 0.5 && w === 0) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.24 * wr)); // 全毀時左前輪外傾、右後輪內傾
     if (wr > 0.5 && w === 3) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.12 * wr));
     if (sx < 0) M4.mul(_wm, _wm, M4.rotY(_t2, PI));
-    fn(w, (c.spin || 0) * sx);
+    M4.mul(_whub, _wm, M4.rotX(_t2, (c.spin || 0) * sx)); _wi.set(_wm, w * 16); _wi.set(_whub, 64 + w * 16);
+  }
+  gl.uniformMatrix4fv(P.u('uInst[0]'), false, _wi);
+}
+// 畫一串車。車身和零件是兩個著色器，所以先畫完全部車身、再畫全部零件，只切換一次
+function drawCarList(L, inside) {
+  const start = (c, P, mode) => { const M = CARM.models[c.model || 0]; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, inside); gl.uniform4f(P.u('uP'), mode, 0, c.brakeLight || 0, c.v || 0); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P); return M; };
+  let P = useProg(PROGS.car); if (inside) { bindTex(0, TEX.plate); bindTex(1, TEX.livery); }
+  for (const c of L) { c.lod = inside ? 3 : carLod(c); const M = start(c, P, 0); drawM(c.lod > 2 ? M.body : c.lod > 1 ? M.mid : M.low); }
+  P = useProg(PROGS.carkit);
+  for (const c of L) {
+    const lod = c.lod, M = start(c, P, 2), W = lod > 1 && c.ld < carNear() * 0.65 ? M.wheel : CARM.wheelLow;
+    drawPart(M.kit, lod > 0 ? 0 : M.kit.wing0, M.kit.count); // 遠車只畫尾翼
+    if (lod > 1) { // 內裝（可從車窗看到；車內視角共用，只差沒有車手）
+      gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
+      if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
+      drawM(inside ? CARM.cabin : CARM.cabinD);
+      if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
+    }
+    gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0); gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
+    sendWheels(c, M, P); const m = P.u('uMulti'); if (W.hub) { gl.uniform1i(m, 1); drawN(W.hub, 4); } gl.uniform1i(m, 5); drawN(W.spin, 4); gl.uniform1i(m, 0);
   }
 }
-const _whub = M4.create();
-function drawCar(c, P, shadow, inside) {
-  carMatrix(c, _cm);
-  const M = CARM.models[c.model || 0], lod = inside ? 2 : carLod(c); if (!shadow) c.lod = lod;
-  const use = (prog, mode) => { // 車身與零件是兩個著色器，各自要設定一次
-    if (!shadow) { P = useProg(prog); setCarUniforms(c, P, M, lod, inside); gl.uniform4f(P.u('uP'), mode, 0, c.brakeLight || 0, c.v || 0); }
-    gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P, true);
-  };
-  if (!shadow) { bindTex(0, TEX.plate); bindTex(1, TEX.livery); }
-  use(PROGS.car, 0); drawM(lod === 2 && (!shadow || c === GAME.player) ? M.body : M.low);
-  if (!shadow) use(PROGS.carkit, 2);
-  if (M.wing) drawM(M.wing);
-  if (lod > 0 && !shadow) drawM(M.kit);
-  if (lod === 2 && !shadow) { // 內裝（可從車窗看到；車內視角共用，只差沒有車手）
-    gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
-    if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
-    drawM(inside ? CARM.cabin : CARM.cabinD);
-    if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
-  }
-  gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0);
-  if (!shadow) gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
-  const W = lod === 2 && !shadow ? M.wheel : CARM.wheelLow;
-  eachWheel(c, M, (w, spin) => {
-    if (W.hub) { gl.uniformMatrix4fv(P.u('uModel'), false, _wm); drawM(W.hub); }
-    M4.mul(_whub, _wm, M4.rotX(_t2, spin)); gl.uniformMatrix4fv(P.u('uModel'), false, _whub); drawM(W.spin);
-  });
-}
-// 半透明層：接地陰影 → 輪圈旋轉模糊 → 車窗與燈殼（由遠到近）
+// 半透明層：接地陰影（全部一次畫）→ 輪圈旋轉模糊 → 車窗與燈殼（由遠到近）
 const _gl = [];
 function drawCarsGlass() {
   _gl.length = 0;
   for (const c of GAME.cars) { if (c === GAME.player && REN.cockpitOn) continue; if (!c.lod || !sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3.4)) continue; c.camD = (c.x - CAM.pos[0]) ** 2 + (c.z - CAM.pos[2]) ** 2; _gl.push(c); }
   if (!_gl.length) return; _gl.sort((a, b) => b.camD - a.camD);
-  const P = useProg(PROGS.carglass); bindTex(0, TEX.plate); bindTex(1, TEX.livery);
+  const P = useProg(PROGS.carglass), mu = P.u('uMulti'); bindTex(0, TEX.plate); bindTex(1, TEX.livery); gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0);
+  let n = 0; for (const c of _gl) { const lift = Math.abs(c.roll || 0) + (c.air ? 1 : 0); if (lift >= 0.35 || n > 7) continue; carMatrix(c, _cm); _wi.set(_cm, n * 16); _wi[n * 16 + 3] = 1 - lift * 2.5; _wi[n * 16 + 7] = CARM.models[c.model || 0].zw; n++; }
+  if (n) { gl.uniformMatrix4fv(P.u('uInst[0]'), false, _wi); gl.uniform4f(P.u('uP'), 8, 0, 0, 0); gl.uniform1i(mu, 1); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-3, -6); drawN(CARM.blob, n); gl.disable(gl.POLYGON_OFFSET_FILL); gl.uniform1i(mu, 0); }
+  gl.enable(gl.CULL_FACE);
   for (const c of _gl) {
-    const M = CARM.models[c.model || 0]; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, false); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P, true);
-    const lift = Math.abs(c.roll || 0) + (c.air ? 1 : 0); if (lift < 0.35) { gl.uniform4f(P.u('uP'), 8, 1 - lift * 2.5, 0, 0); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-3, -6); drawM(CARM.blob); gl.disable(gl.POLYGON_OFFSET_FILL); }
     if (c.lod < 2) continue;
-    gl.enable(gl.CULL_FACE); const bl = smooth(9, 24, Math.abs(c.v || 0));
-    if (bl > 0.02) { gl.uniform4f(P.u('uP'), 7, bl, 0, c.v); eachWheel(c, M, () => { gl.uniformMatrix4fv(P.u('uModel'), false, _wm); drawM(M.wheel.blur); }); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); }
+    const M = CARM.models[c.model || 0], bl = smooth(9, 24, Math.abs(c.v || 0)), B = c.lod > 2 ? M.body : M.mid; carMatrix(c, _cm); setCarUniforms(c, P, M, c.lod, false); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P);
+    if (bl > 0.02 && c.ld < carNear() * 0.65) { gl.uniform4f(P.u('uP'), 7, bl, 0, c.v); sendWheels(c, M, P); gl.uniform1i(mu, 1); drawN(M.wheel.blur, 4); gl.uniform1i(mu, 0); }
     gl.uniform4f(P.u('uP'), 6, 0, 0, 0); drawM(M.glass);
-    gl.uniform4f(P.u('uP'), 5, 0, 0, 0); drawM(M.body); gl.disable(gl.CULL_FACE);
+    gl.uniform4f(P.u('uP'), 5, 0, 0, 0); drawPart(B, B.cab0, B.count);
   }
+  gl.disable(gl.CULL_FACE);
 }
 // 拋錨後站在車旁、雙手一攤的車主
 const _dr = M4.create(), _dj = M4.create(), _dk = M4.create(), _dl = M4.create(), _dt = M4.create(), _dtr = {};
@@ -4824,10 +4918,11 @@ function carCabin(S) {
 
 // 車身網格（下半身＋車艙），左右鏡射；lod＝0 精細、1 粗略（遠車與陰影）
 function buildCarBody(S, C, lod) {
-  const pos = [], nrm = [], uv = [], ext = [], idx = [], sp = S.sp;
-  const cell = (a, b, c, d) => { for (const [i, j, k] of [[a, b, c], [a, c, d]]) { const ux = pos[j * 3] - pos[i * 3], uy = pos[j * 3 + 1] - pos[i * 3 + 1], uz = pos[j * 3 + 2] - pos[i * 3 + 2], vx = pos[k * 3] - pos[i * 3], vy = pos[k * 3 + 1] - pos[i * 3 + 1], vz = pos[k * 3 + 2] - pos[i * 3 + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (Math.hypot(nx, ny, nz) < 1e-9) continue; const s = nx * (nrm[i * 3] + nrm[j * 3] + nrm[k * 3]) + ny * (nrm[i * 3 + 1] + nrm[j * 3 + 1] + nrm[k * 3 + 1]) + nz * (nrm[i * 3 + 2] + nrm[j * 3 + 2] + nrm[k * 3 + 2]); if (s >= 0) idx.push(i, j, k); else idx.push(i, k, j); } };
-  const NA = lod ? 46 : 140, VS = []; { const n1 = lod ? 11 : 32, n2 = lod ? 4 : 14; for (let j = 0; j <= n1; j++) VS.push(0.04 + 0.96 * j / n1); for (let j = 1; j <= n2; j++) VS.push(1 + j / n2); }
-  const NU = lod ? 22 : 64, CS = lod ? [0, 0.5, 1, 1.5, 2, 2.5, 3] : [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.12, 2.25, 2.4, 2.55, 2.7, 2.85, 3];
+  const pos = [], nrm = [], uv = [], ext = [], idx = [], cabI = [], sp = S.sp; let out = idx; // 車室的三角形排在最後：玻璃那一層只要重畫車室
+  const cell = (a, b, c, d) => { for (const [i, j, k] of [[a, b, c], [a, c, d]]) { const ux = pos[j * 3] - pos[i * 3], uy = pos[j * 3 + 1] - pos[i * 3 + 1], uz = pos[j * 3 + 2] - pos[i * 3 + 2], vx = pos[k * 3] - pos[i * 3], vy = pos[k * 3 + 1] - pos[i * 3 + 1], vz = pos[k * 3 + 2] - pos[i * 3 + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (Math.hypot(nx, ny, nz) < 1e-9) continue; const s = nx * (nrm[i * 3] + nrm[j * 3] + nrm[k * 3]) + ny * (nrm[i * 3 + 1] + nrm[j * 3 + 1] + nrm[k * 3 + 1]) + nz * (nrm[i * 3 + 2] + nrm[j * 3 + 2] + nrm[k * 3 + 2]); if (s >= 0) out.push(i, j, k); else out.push(i, k, j); } };
+  // lod：0 近看、2 十公尺外、1 遠處與影子
+  const NA = [140, 46, 84][lod], VS = []; { const n1 = [32, 11, 20][lod], n2 = [14, 4, 8][lod]; for (let j = 0; j <= n1; j++) VS.push(0.04 + 0.96 * j / n1); for (let j = 1; j <= n2; j++) VS.push(1 + j / n2); }
+  const NU = [64, 22, 40][lod], CS = lod === 1 ? [0, 0.5, 1, 1.5, 2, 2.5, 3] : lod === 2 ? [0, 0.2, 0.45, 0.7, 1, 1.35, 1.7, 2, 2.2, 2.45, 2.7, 3] : [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.12, 2.25, 2.4, 2.55, 2.7, 2.85, 3];
   const low = [], cab = [];
   for (let i = 0; i <= NA; i++) for (const v of VS) { const a = S.A * i / NA, p = S.at(a, v), n = S.nr(a, v); if (i === 0 || i === NA || v >= 1.999) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } low.push([p, n, a, v]); }
   for (let i = 0; i <= NU; i++) for (const c of CS) { const t = i / NU, g = C.at(t, c), n = C.nr(t, c); if (c >= 2.999) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } cab.push([g.p, n, g.e]); }
@@ -4837,9 +4932,18 @@ function buildCarBody(S, C, lod) {
     for (let i = 0; i < NA; i++) for (let j = 0; j < V - 1; j++) { const z0 = low[i * V + j][0][2], z1 = low[(i + 1) * V + j][0][2]; if (VS[j] >= 0.999 && z0 < sp.cabF - 0.01 && z1 > sp.cabR + 0.01) continue; cell(b + i * V + j, b + (i + 1) * V + j, b + (i + 1) * V + j + 1, b + i * V + j + 1); }
     b = pos.length / 3; const M = CS.length;
     for (const [p, n, e] of cab) { pos.push(p[0] * sx, p[1], p[2]); nrm.push(n[0] * sx, n[1], n[2]); uv.push(0, 0, 1); ext.push(e[0], e[1], e[2], e[3]); }
-    for (let i = 0; i < NU; i++) for (let j = 0; j < M - 1; j++) cell(b + i * M + j, b + (i + 1) * M + j, b + (i + 1) * M + j + 1, b + i * M + j + 1);
+    out = cabI; for (let i = 0; i < NU; i++) for (let j = 0; j < M - 1; j++) cell(b + i * M + j, b + (i + 1) * M + j, b + (i + 1) * M + j + 1, b + i * M + j + 1); out = idx;
   }
-  return mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: new Float32Array(uv), size: 3 }, { loc: 4, data: new Float32Array(ext), size: 4 }], new Uint16Array(idx));
+  const cab0 = idx.length; for (const k of cabI) idx.push(k);
+  const m = mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: new Float32Array(uv), size: 3 }, { loc: 4, data: new Float32Array(ext), size: 4 }], new Uint16Array(idx));
+  m.cab0 = cab0; if (lod) m.geo = { p: pos, nv: pos.length / 3, i: idx, ni: idx.length }; return m;
+}
+// 影子專用：車身、尾翼、四個輪子合成一個只有位置的網格，一台車一次畫完
+function carShadowMesh(body, wing, zw, wid) {
+  const P = [], I = [], add = (g, f) => { const b = P.length / 3; for (let k = 0; k < g.nv * 3; k += 3) P.push(...f(g.p[k], g.p[k + 1], g.p[k + 2])); for (let k = 0; k < g.ni; k++) I.push(g.i[k] + b); };
+  for (const g of [body.geo, wing]) add(g, (x, y, z) => [x, y, z]);
+  for (const sz of [1, -1]) for (const sx of [1, -1]) add(CARM.wheelLow.geo, (x, y, z) => [sx * (CARGEO.track * wid + x), y + CARGEO.wr, sz * zw + sx * z]);
+  body.geo = null; return mkVAO([{ loc: 0, data: new Float32Array(P), size: 3 }], P.length / 3 < 65536 ? new Uint16Array(I) : new Uint32Array(I));
 }
 
 // ── 貼著車身的零件工具 ──
@@ -4919,7 +5023,7 @@ function buildCarKit(S, C) {
   // 車尾：車款名稱、車牌框、反光片、排氣管、後擾流
   const mi = CAR_MODELS.indexOf(sp), decal = (b0, y0, w, h, u0, v0, u1, v1, off = 0.0015) => { mb.lay(CM.DECAL).col(1, 1, 1, 1); const n = 8; for (let i = 0; i < n; i++) { const q = k => { const a = b0 + w * (k / n - 0.5), p = S.pt(A + a, y0 - h / 2, off), r = S.pt(A + a, y0 + h / 2, off); return [p, r, lerp(u0, u1, k / n)]; }, L = q(i), M = q(i + 1); facet(mb, [L[0].p, M[0].p, M[1].p, L[1].p], [L[0].n, M[0].n, M[1].n, L[1].n], [[L[2], v1], [M[2], v1], [M[2], v0], [L[2], v0]]); } };
   { const u = (mi % 2) * 0.5, v = 0.25 + (mi / 2 | 0) * 0.0625; decal(D.nmX === undefined ? -0.36 : D.nmX, D.nmY || 0.79, 0.4, 0.05, u, v, u + 0.5, v + 0.0625); }
-  const plate = (a, y) => { const s = S.pt(a, y, 0.004), n = s.n; s.n = [0, n[1] * 0.6, n[2] > 0 ? 1 : -1]; mb.m = normFrame(s); gloss(mb); mb.box(0, 0, 0.002, 0.205, 0.07, 0.008); mb.lay(CM.PLATE).col(1, 1, 1, 1); const b = mb.nv; for (const [x, yy, u, v] of [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]]) mb.v(x * 0.19, yy * 0.052, 0.0115, 0, 0, 1, u, v); mb.quad(b, b + 1, b + 2, b + 3); mb.m = null; };
+  const plate = (a, y) => { const s = S.pt(a, y, 0.004), n = s.n; s.n = [0, n[1] * 0.6, n[2] > 0 ? 1 : -1]; mb.m = normFrame(s); gloss(mb); mb.box(0, 0, 0.002, 0.205, 0.07, 0.008); mb.lay(CM.PLATE).col(1, 1, 1, 1); const b = mb.nv; for (const [x, yy, u, v] of [[-1, -1, 0, 1], [1, -1, 1, 1], [1, 1, 1, 0], [-1, 1, 0, 0]]) mb.v(x * 0.19, yy * 0.052, 0.016, 0, 0, 1, u, v); mb.quad(b, b + 1, b + 2, b + 3); mb.m = null; };
   plate(0, D.pf || 0.3); plate(A, D.pr || 0.67);
   { gloss(mb); const y = (D.pr || 0.67) + 0.078; carBead(mb, S, [[A - 0.2, y], [A, y], [A + 0.2, y]], 0.016, 0.02, -0.004, 1); mb.lay(CM.DRL).col(0.5, 0.5, 0.5, 1); carBead(mb, S, [[A - 0.05, y - 0.012], [A + 0.05, y - 0.012]], 0.006, 0.004, 0.01, 1); }
   for (const f of [1, -1]) { mb.lay(CM.TAIL).col(0.5, 0, 0, 1); carBead(mb, S, [[A - 0.77, 0.4], [A - 0.93, 0.404]], 0.018, 0.003, 0, f); }
@@ -4963,7 +5067,7 @@ function buildCarKit(S, C) {
   { const z = sp.roofR + 0.16, t = C.tOfZ(z), g = C.at(t, 3).p; body(mb); if (gt) gloss(mb); const N = 9; for (let i = 0; i < N; i++) { const P = k => { const u = k / N, h = 0.062 * Math.pow(Math.sin(Math.pow(u, 1.7) * PI * 0.93 + 0.1), 0.8), w = 0.026 * Math.sin(u * PI * 0.9 + 0.12), zz = z + 0.09 - u * 0.18, y0 = C.at(C.tOfZ(zz), 3).p[1] - 0.004; return [zz, y0, h, w]; }, a = P(i), b = P(i + 1); for (const s of [-1, 1]) facet(mb, [[s * a[3], a[1], a[0]], [s * b[3], b[1], b[0]], [s * 0.003, b[1] + b[2], b[0]], [s * 0.003, a[1] + a[2], a[0]]], [[s, 0.25, 0.1]]); } }
   const wb = new MB(2048); buildCarWing(wb, S, C, { carbon, gloss, body, chrome });
   if (D.vent) for (const f of [1, -1]) for (let k = 0; k < 4; k++) { const z = 1.62 - k * 0.055, y = S.at(S.aOfZ(z), 1.55)[1], x = 0.34; gloss(mb); facet(mb, [[(x - 0.09) * f, y + 0.004, z], [(x + 0.09) * f, y - 0.002, z - 0.012], [(x + 0.09) * f, y + 0.012, z - 0.038], [(x - 0.09) * f, y + 0.017, z - 0.026]], [[0, 0.8, 0.6]]); }
-  return { kit: mb.build(), glass: gb.build(), wing: wb.nv ? wb.build() : null };
+  const wing0 = mb.ni; mb.append(wb); return { kit: Object.assign(mb.build(), { wing0 }), glass: gb.build(), wing: wb }; // 尾翼排在最後，遠車只畫這一段
 }
 // 機翼斷面（沿 X 展開）
 function wingLoft(mb, span, chord, thick, camber, yAt, zAt, pitch) {
@@ -4987,7 +5091,7 @@ function buildCarWheel(style, lod) {
   const mb = new MB(8192), hb = new MB(2048), bb = new MB(1024), W = 0.118, seg = lod ? 20 : 56;
   const rev = (m, prof, s = seg) => { const b0 = m.nv; for (let k = 0; k < prof.length; k++) { const a = prof[Math.max(0, k - 1)], b = prof[Math.min(prof.length - 1, k + 1)], dr = b[0] - a[0], dx = b[1] - a[1], l = Math.hypot(dr, dx) || 1; for (let i = 0; i <= s; i++) { const t = i / s * TAU, c = Math.cos(t), q = Math.sin(t); m.v(prof[k][1], q * prof[k][0], c * prof[k][0], -dr / l, q * dx / l, c * dx / l, i / s, prof[k][0]); } } for (let k = 0; k < prof.length - 1; k++) for (let i = 0; i < s; i++) { const a = b0 + k * (s + 1) + i, P = [a, a + 1, a + s + 2, a + s + 1]; const p = m.p, e = (i0, i1) => [p[i1 * 3] - p[i0 * 3], p[i1 * 3 + 1] - p[i0 * 3 + 1], p[i1 * 3 + 2] - p[i0 * 3 + 2]], u = e(P[0], P[1]), v = e(P[0], P[2]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], q = m.n, o = a + s + 2; if (n[0] * (q[a * 3] + q[o * 3]) + n[1] * (q[a * 3 + 1] + q[o * 3 + 1]) + n[2] * (q[a * 3 + 2] + q[o * 3 + 2]) >= 0) m.quad(P[0], P[1], P[2], P[3]); else m.quad(P[0], P[3], P[2], P[1]); } };
   mb.lay(CM.TYRE).col(0.02, 0.02, 0.021, 1); rev(mb, [[0.236, -W + 0.012], [0.262, -W], [0.3, -W - 0.004], [0.318, -W + 0.006], [0.328, -W + 0.024], [0.33, -0.05], [0.33, 0.05], [0.328, W - 0.024], [0.318, W - 0.006], [0.3, W + 0.004], [0.262, W], [0.236, W - 0.012]]);
-  if (lod) { mb.lay(CM.RIMBLUR).col(0.5, 0.5, 0.52, 1); rev(mb, [[0.236, 0.106], [0.215, 0.09], [0.05, 0.062], [0.001, 0.064]]); return { spin: mb.build() }; }
+  if (lod) { mb.lay(CM.RIMBLUR).col(0.5, 0.5, 0.52, 1); rev(mb, [[0.236, 0.106], [0.215, 0.09], [0.05, 0.062], [0.001, 0.064]]); return { spin: mb.build(), geo: { p: mb.p, nv: mb.nv, i: mb.i, ni: mb.ni } }; }
   const dark = style === 0 || style === 3, rim = dark ? [0.05, 0.05, 0.055] : [0.52, 0.53, 0.55];
   const mat = (m, k = 1) => m.lay(CM.RIM).col(rim[0] * k, rim[1] * k, rim[2] * k, 1);
   mat(mb, 0.7); rev(mb, [[0.212, 0.05], [0.212, -0.09], [0.225, -0.106]]); mat(mb, dark ? 1.3 : 1.05); rev(mb, [[0.212, 0.05], [0.216, 0.092], [0.226, 0.106], [0.238, 0.107], [0.241, 0.1]]);
@@ -5458,15 +5562,25 @@ function updateGameCamera(dt) {
   REN.lightsOn = SKY.key === 'day' ? 0 : 0.65;
   REN.fogBoost = fogAt(CS.fogS = p.s);
 }
+const stranded = c => c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6, _cl = [];
 function drawCars(phase) {
   if (phase !== 0) return;
-  const q = GAME.cars.slice(), cp = CAM.pos; for (const c of q) c.camD = (c.x - cp[0]) ** 2 + (c.z - cp[2]) ** 2;
-  q.sort((a, b) => a.camD - b.camD); gl.disable(gl.CULL_FACE); // 由近到遠：後面被擋住的車不必著色
-  for (const c of q) { if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, useProg(PROGS.carkit), false); if (c === GAME.player && REN.cockpitOn) continue; if (!sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3)) continue; drawCar(c, null, false, false); }
+  const cp = CAM.pos; _cl.length = 0;
+  for (const c of GAME.cars) { if ((c === GAME.player && REN.cockpitOn) || !sphereInFrustum(CAM.planes, c.x, c.y + 0.7, c.z, 3)) continue; c.camD = (c.x - cp[0]) ** 2 + (c.z - cp[2]) ** 2; _cl.push(c); }
+  _cl.sort((a, b) => a.camD - b.camD); gl.disable(gl.CULL_FACE); // 由近到遠：後面被擋住的車不必著色
+  bindTex(0, TEX.plate); bindTex(1, TEX.livery); // 就算畫面裡沒有車也要綁：後面的車主、愛心用同一個程式
+  if (_cl.length) drawCarList(_cl, false); for (const c of GAME.cars) if (stranded(c)) drawDriver(c, useProg(PROGS.carkit), false);
   gl.enable(gl.CULL_FACE);
 }
-function drawCarsShadow(ci, C) { if (ci) return; const P = useProg(PROGS.sh_car); gl.disable(gl.CULL_FACE); for (const c of GAME.cars) { if (Math.hypot(c.x - C[0], c.z - C[2]) > C[3] + 30) continue; drawCar(c, P, true, false); if (c.broken && c.brokenT > 1.5 && Math.abs(c.v) < 0.6) drawDriver(c, P, true); } gl.enable(gl.CULL_FACE); }
-function drawCockpit() { gl.disable(gl.CULL_FACE); drawCar(GAME.player, null, false, true); gl.enable(gl.CULL_FACE); }
+function drawCarsShadow() {
+  const P = useProg(PROGS.sh_car); gl.disable(gl.CULL_FACE);
+  for (const c of GAME.cars) {
+    if (!shadowSees(0, c.x, c.y + 0.7, c.z, 3)) continue;
+    const M = CARM.models[c.model || 0]; carMatrix(c, _cm); gl.uniformMatrix4fv(P.u('uModel'), false, _cm); setDamageUniforms(c, P); drawM(c === GAME.player ? M.sh : M.shLow); if (stranded(c)) drawDriver(c, P, true);
+  }
+  gl.enable(gl.CULL_FACE);
+}
+function drawCockpit() { gl.disable(gl.CULL_FACE); drawCarList([GAME.player], true); gl.enable(gl.CULL_FACE); }
 
 // ── HUD
 const HUDC = {};
@@ -6245,32 +6359,33 @@ function buildTriangle(mb) {
   mb.col(0.1, 0.1, 0.1, 1); mb.box(0, 0.02, -0.12, 0.2, 0.01, 0.12);
 }
 function buildHazards() {
-  const mb = new MB(8192), lamps = new MB(512), tr = {};
+  const mb = new MB(4096), mk = new MB(4096), lamps = new MB(512), tr = {}; // 緩衝車、油罐車各一組，看不到時整組略過
   const T = HAZ.truck, K = HAZ.tanker;
   mb.m = hazardFrame(T.s, T.d); lamps.m = mb.m; buildAttenuatorTruck(mb, lamps);
-  mb.m = hazardFrame(K.s, K.d); lamps.m = mb.m; buildTanker(mb, lamps);
-  mb.m = null; lamps.m = null;
+  mk.m = hazardFrame(K.s, K.d); lamps.m = mk.m; buildTanker(mk, lamps);
+  mb.m = mk.m = lamps.m = null;
   // 錐形筒：緩衝車後方，排在該車道內
   for (let k = 0; k < 5; k++) { const s = T.s0 - 5 - k * 5, d = T.d - 0.9 + k * 0.42; const t = trackAt(s, tr); const x = t.x + t.nx * d, z = t.z + t.nz * d; buildCone(mb, x, z, t.y - t.bank * d); }
   // 三角警示架：油罐車後方 25 公尺
-  { const s = K.s0 - 26, d = K.d; mb.m = hazardFrame(s, d); M4.mul(mb.m, mb.m, M4.rotY(M4.create(), PI)); buildTriangle(mb); mb.m = null; }
+  { const s = K.s0 - 26, d = K.d; mk.m = hazardFrame(s, d); M4.mul(mk.m, mk.m, M4.rotY(M4.create(), PI)); buildTriangle(mk); mk.m = null; }
   // 事前警告標誌
   signPost(mb, T.s0 - 150, -(trackAt(T.s0 - 150, tr).hw + BARRIER_OFF + 1.4), PL.ROADWORK, [0, 0.23, 0.5, 0.77], 1.6, 1.25, 1.9);
-  signPost(mb, HAZ.oil.sc - HAZ.oil.ls - 150, -(trackAt(HAZ.oil.sc - 150, tr).hw + BARRIER_OFF + 1.4), PL.ROADWORK, [0.5, 0.23, 1, 0.77], 1.6, 1.25, 1.9);
-  HAZ.mesh = mb.build(); HAZ.lamps = lamps.build();
+  signPost(mk, HAZ.oil.sc - HAZ.oil.ls - 150, -(trackAt(HAZ.oil.sc - 150, tr).hw + BARRIER_OFF + 1.4), PL.ROADWORK, [0.5, 0.23, 1, 0.77], 1.6, 1.25, 1.9);
+  HAZ.mesh = [mb.build(true), mk.build(true)]; HAZ.lamps = lamps.build();
 }
 function drawHazards(phase) {
   if (phase !== 0 || !HAZ.mesh) return;
+  const see = HAZ.mesh.filter(m => sphereInFrustum(CAM.planes, m.cx, m.cy, m.cz, m.r) && Math.hypot(m.cx - CAM.pos[0], m.cz - CAM.pos[2]) - m.r < 1200);
   useProg(PROGS.static); bindTex(0, TEX.prop, gl.TEXTURE_2D_ARRAY); gl.disable(gl.CULL_FACE);
-  gl.bindVertexArray(HAZ.mesh.vao); gl.drawElements(gl.TRIANGLES, HAZ.mesh.count, HAZ.mesh.itype, 0);
-  if (fract(CAM.time * 1.25) < 0.55) { gl.bindVertexArray(HAZ.lamps.vao); gl.drawElements(gl.TRIANGLES, HAZ.lamps.count, HAZ.lamps.itype, 0); }
+  for (const m of see) drawPart(m, 0, m.count);
+  if (see.length && fract(CAM.time * 1.25) < 0.55) { gl.bindVertexArray(HAZ.lamps.vao); gl.drawElements(gl.TRIANGLES, HAZ.lamps.count, HAZ.lamps.itype, 0); }
   gl.enable(gl.CULL_FACE);
   drawHearts();
 }
-function drawHazardsShadow(ci, C) {
-  if (!HAZ.mesh) return;
+function drawHazardsShadow(ci, part, n) {
+  if (!HAZ.mesh || !propsTurn(ci, part, n)) return;
   useProg(PROGS.sh_static); gl.disable(gl.CULL_FACE);
-  gl.bindVertexArray(HAZ.mesh.vao); gl.drawElements(gl.TRIANGLES, HAZ.mesh.count, HAZ.mesh.itype, 0);
+  for (const m of HAZ.mesh) if (shadowSees(ci, m.cx, m.cy, m.cz, m.r)) drawPart(m, m.cut[1], m.cut[3]);
   gl.enable(gl.CULL_FACE);
 }
 
@@ -6432,6 +6547,61 @@ async function loadRoute(key) {
   CS.init = false; REN.forceFar = true; WORLD_READY = true;
   showMenu(); document.body.classList.add('ready');
 }
+// ───────── 流暢度管理 ─────────
+// 目標每秒 60 張。每半秒看一次平均每張花的時間：
+//   慢了 → 內部解析度小降一格（每次 5～10%，最低見 scaleMin）；順了幾秒 → 升回一格。畫布不重建，切換時看不出停頓。
+//   降到最低仍持續慢：先確認降解析度到底有沒有用——換回原來的解析度量半秒，再降下來量半秒，和之前比（前後都量，場景變重變輕才不會誤判）。
+//     有用 → 維持最低；還是低於 40 張（對戰中 30 張）持續幾秒，才降一級畫質（最低「標準」，低於 22 張才到「流暢」；「省電」只有玩家自己選才會用）。
+//     沒用（螢幕或省電模式限制張數、或慢在處理器）→ 解析度還原，不白白犧牲畫質。
+const TIERS = ['high', 'med', 'low'];
+// 解析度下限：1080p 以下的畫面 75%；2K、4K 或高密度螢幕可以更低（最低 50%），實際像素仍不少於 1080p 的下限
+const scaleMin = () => clamp(Math.round(15 * Math.sqrt(2.3e6 / (REN.w * REN.h || 1))) / 20, 0.5, 0.75);
+const PACE = { t: 0, n: 0, mx: 0, cpu: 0, lt: 0, w: 0, was: false, skip: 60, big: 0, good: 0, wait: 4, up: 0, from: 0, base: 1 / 60, hold: 0, holdN: 10, low: 0, at: 0, probe: 0, a: 0, b: 0, sure: 0, keep: {}, fail: {} };
+function paceReset(skip) { const P = PACE; P.t = P.n = P.mx = P.cpu = P.lt = P.w = P.good = P.from = P.low = P.at = P.probe = 0; P.was = false; P.skip = skip; }
+function paceFrame(raw, busy) {
+  const P = PACE;
+  P.big = raw > 0.25 ? P.big + 1 : Math.max(0, P.big - 0.2);
+  if (raw > 2 || raw > 0.25 && P.big < 5) { paceReset(20); return; } // 切換分頁、載入造成的停頓不算；接連好幾張都這麼慢，才是裝置真的跑不動
+  if (P.big >= 5) P.skip = 0; else if (P.skip > 0) { P.skip--; return; }
+  P.t += raw; P.n++; P.cpu += busy; if (raw > P.mx) P.mx = raw;
+  if (P.t < 0.5 || P.n < 3) return;
+  const avg = (P.t - P.mx) / (P.n - 1), cpu = P.cpu / P.n, now = performance.now() / 1000, s = REN.scale, lo = scaleMin(); // 扣掉最慢的一張：單次停頓不算
+  P.t = P.n = P.mx = P.cpu = 0; P.w++; P.lt = P.w > 1 ? P.lt + (avg - P.lt) * 0.3 : avg;
+  if (avg < P.base * 0.9) P.base = Math.max(1 / 60, avg);
+  const B = P.base, late = avg > B * 1.07, slow = avg > B * 1.2 || late && P.was || P.w > 4 && P.lt > B * 1.04;
+  const go = v => { REN.scale = v; P.lt = P.w = 0; P.was = false; };
+  P.was = late;
+  if (P.probe === 1) { P.b = avg; P.probe = 2; go(lo); return; } // 原來的解析度量完了，再降下來量一次
+  const known = P.probe === 2, helped = P.b > (P.a + avg) * 0.525; P.probe = 0;
+  if (known && helped) P.sure = now + 90;
+  if (known && !helped) {
+    go(P.from); P.from = 0; P.hold = now + (P.holdN = Math.min(160, P.holdN * 2)); P.base = clamp(avg, 1 / 60, 1 / 20);
+    if (cpu > avg * 0.6 && avg > 1 / 30) tierDown(avg, s); // 慢在處理器：降一級畫質才有用（要畫的東西變少）
+    return;
+  }
+  if (!slow) {
+    P.low = P.at = 0; if (late) return;
+    if (s >= P.from) P.from = 0; P.good += 0.5; if (P.up && now - P.up > 4) { P.up = 0; P.wait = 4; }
+    if (s < 1 && P.good >= P.wait) { P.good = 0; P.up = now; go(Math.min(1, s + 0.05)); }
+    return;
+  }
+  P.good = 0; if (P.up) { P.wait = Math.min(24, P.wait * 2); P.up = 0; } // 剛升上去就變慢：下次隔久一點再試
+  if (now < P.hold) return;
+  if (!P.from) P.from = s;
+  if (s > lo + 0.001) { go(Math.max(lo, s - (avg > B * 1.45 ? 0.1 : 0.05))); return; }
+  if (P.from - s > 0.12 && now > P.sure && avg < 1 / 25) { if (++P.at > 2) { P.at = 0; P.a = avg; P.probe = 1; go(P.from); } return; }
+  if (REN.w * REN.h > 2.8e6 && avg > B * 1.2) { // 2K、4K：輸出整張大畫面本身就吃力 → 畫布改成 1080p 的大小（只換一次），場景的細緻度不變
+    if (++P.at > 2) { REN.scale = Math.min(1, s * Math.sqrt(REN.w * REN.h / 2.08e6)); REN.maxPx = 2.08e6; paceReset(40); }
+    return;
+  }
+  P.low = avg > (GAME.online ? 1 / 30 : 1 / 40) ? P.low + (avg > 1 / 28 ? 2 : 1) : 0;
+  if (P.low > 6) tierDown(avg, lo); // 剛開賽、剛載入常會慢一兩秒：在最低解析度持續慢 2～3 秒才真的降級
+}
+function tierDown(avg, lo) {
+  const P = PACE, i = TIERS.indexOf(REN.qkey), k = TIERS[i + 1]; if (i < 0 || i >= (avg > 1 / 22 ? 2 : 1)) return;
+  P.keep[REN.qkey] = lo; P.fail[REN.qkey] = (P.fail[REN.qkey] || 0) + 1;
+  setQuality(k); REN.scale = P.keep[k] || 1; setSeg('sQ', k); paceReset(40); toast('已自動調整畫質為「' + QUALITY[k].name + '」以維持流暢');
+}
 async function boot() {
   const canvas = $('gl');
   if (!initGL(canvas)) { $('loadTxt').textContent = '此瀏覽器不支援 WebGL2，請改用新版 Chrome、Edge、Firefox 或 Safari。'; return; }
@@ -6440,7 +6610,7 @@ async function boot() {
   buildNoiseTex(); buildGroundTex(); buildLeafTex(); buildPropTex(); buildDecalTex();
   await prog(14, '組裝房車與樹種');
   buildVegMeshes(); buildCarMeshes(); buildHeartMesh(); initFX();
-  SCENE.opaque.push(drawCars, drawProps, drawHazards, drawVegMain); SCENE.shadow.push(drawCarsShadow, drawPropsShadow, drawHazardsShadow, drawVegShadow); SCENE.cockpit.push(drawCockpit); SCENE.blend.push(drawSkids, drawCarsGlass, drawFX);
+  SCENE.opaque.push(drawCars, drawProps, drawHazards, drawVegMain); SCENE.shadow.push(drawPropsShadow, drawHazardsShadow, drawVegShadow); SCENE.moving.push(drawCarsShadow); SCENE.cockpit.push(drawCockpit); SCENE.blend.push(drawSkids, drawCarsGlass, drawFX);
   const touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0; REN.touch = touch; if (touch) document.body.classList.add('touch');
   let qk = touch ? 'med' : 'high', rk = 'kenting'; // 沒選過賽道時預設墾丁；畫質預設：電腦「精緻」、手機平板「標準」
   try { const s = localStorage.getItem('r139_q'); if (s && QUALITY[s]) qk = s; } catch (e) { } // 賽道每次開啟都從墾丁開始（沒選賽道的預設），不再沿用上次的選擇
@@ -6449,11 +6619,11 @@ async function boot() {
   GAME.qPref = qk; setQuality(qk); setTimeOfDay('day'); resizeRender(canvas);
   setupUI(canvas, qk);
   await loadRoute(rk);
-  let last = performance.now(), acc = 0, n = -20, good = 0, bestT = 0, lastState = '';
-  const TIERS = ['high', 'med', 'low']; // 自動降級：一般最低到「標準」，嚴重卡頓才到「流暢」；「省電」只有玩家自己選才會用
+  let last = performance.now(), lastState = '';
   function frame(t) {
     requestAnimationFrame(frame);
     if (!WORLD_READY) { last = t; return; }
+    const t0 = performance.now();
     if (window.__manual && !window.__once) return; window.__once = false;
     const raw = (t - last) / 1000; let dt = Math.min(0.05, raw); last = t; if (window.__dt) dt = window.__dt;
     resizeRender(canvas);
@@ -6462,24 +6632,16 @@ async function boot() {
     if (window.__cam) { const c = window.__cam; setCameraLook(c[0], c[1], c[2], c[3], c[4], c[5]); CAM.fov = 55 * DEG; REN.focus = [c[3], c[4], c[5]]; }
     updateHUD(dt);
     REN.stats.tris = 0; renderFrame(dt); updateNameTags();
-    // 畫質優先：開賽時回到玩家選的畫質與完整解析度
-    if (GAME.state !== lastState) { if (GAME.state === 'count') { if (REN.qkey !== GAME.qPref) { setQuality(GAME.qPref); setSeg('sQ', GAME.qPref); } REN.scale = 1; acc = 0; n = -20; good = 0; } lastState = GAME.state; }
-    // 流暢度管理：每 2.5 秒看一次平均每張花的時間。太慢時依序：關多重取樣（邊緣仍由 FXAA 平滑，看起來幾乎一樣、省三成以上時間，之後不再開）
-    // → 解析度小幅下降（最低八成）→ 降一級畫質（最低到「標準」，嚴重卡頓才到「流暢」）。對戰中只有明顯卡頓才降解析度或畫質
-    if (!window.__manual && raw < 0.5 && ++n > 0) { acc += raw;
-      if (acc > 2.5) { const t = acc / n, bad = t > 1 / 22, battle = GAME.online && (GAME.state === 'count' || GAME.state === 'racing'), sc = REN.scale; let ch = true;
-        if (REN.msaa && t > 1 / 42) { REN.noMsaa = true; REN.w = 0; }
-        else if (battle ? t > 1 / 25 : t > (sc > 0.95 ? 1 / 46 : sc > 0.85 ? 1 / 38 : 1 / 30)) {
-          bestT = performance.now(); good = 0;
-          if (sc > 0.85) REN.scale = sc > 0.95 ? 0.9 : 0.8;
-          else { const i = TIERS.indexOf(REN.qkey), floor = TIERS.indexOf(bad ? 'low' : 'med'); if (i >= 0 && i < floor) { setQuality(TIERS[i + 1]); REN.scale = 1; setSeg('sQ', TIERS[i + 1]); toast('已自動調整畫質為「' + QUALITY[TIERS[i + 1]].name + '」以維持流暢'); } else ch = false; }
-        } else { ch = false; good = t < 1 / 54 ? good + 1 : 0; if (good > 2 && sc < 1 && performance.now() - bestT > 25000) { REN.scale = sc < 0.85 ? 0.9 : 1; good = 0; ch = true; } }
-        acc = 0; n = ch ? -20 : 0; } } // 換設定後先略過 20 張，不把重建畫布的停頓算進去
+    if (GAME.state !== lastState) { // 開賽時回到玩家選的畫質（這台裝置已經兩次跑不動的除外）
+      if (GAME.state === 'count' && REN.qkey !== GAME.qPref && !(PACE.fail[GAME.qPref] > 1)) { setQuality(GAME.qPref); setSeg('sQ', GAME.qPref); REN.scale = PACE.keep[GAME.qPref] || 1; }
+      paceReset(40); lastState = GAME.state;
+    }
+    if (!window.__manual) paceFrame(raw, (performance.now() - t0) / 1000);
     window.READY = true;
   }
   requestAnimationFrame(frame);
   // 除錯介面（可傳送車子、改物理等）只在本機開發（localhost）或網址加 #debug 時開放，正式網站上不暴露
-  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.hash === '#debug') window.G = { HAZ, launch: launchCar, spinOil: startSpin, hit: registerHit, FX, PROPS, sim: (n, dt) => { for (let i = 0; i < n; i++) stepGame(dt || 1 / 60); }, GAME, REN, CAM, TR, VEG, INP, SKY, begin: beginRace, place: placeOnTrack, tod: setTimeOfDay, quality: k => { setQuality(k); }, NET, netHandle, loadRoute, route: () => ROUTE, groundY };
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.hash === '#debug') window.G = { PACE, HAZ, launch: launchCar, spinOil: startSpin, hit: registerHit, FX, PROPS, sim: (n, dt) => { for (let i = 0; i < n; i++) stepGame(dt || 1 / 60); }, GAME, REN, CAM, TR, VEG, INP, SKY, begin: beginRace, place: placeOnTrack, tod: setTimeOfDay, quality: k => { setQuality(k); }, NET, netHandle, loadRoute, route: () => ROUTE, groundY };
 }
 // 車款介紹卡：pinned＝展示間停妥後顯示（滑鼠移開不會消失）
 const CARD = { i: -1, pinned: false };
@@ -6517,7 +6679,7 @@ function setupUI(canvas, qk) {
   seg('sAid', v => { GAME.aid = +v; }, 1);
   seg('sAuto', v => { GAME.autoThr = v === '1'; document.body.classList.toggle('autothr', GAME.autoThr); }, GAME.autoThr ? 1 : 0);
   document.body.classList.toggle('autothr', GAME.autoThr);
-  seg('sQ', v => { GAME.qPref = v; setQuality(v); REN.scale = 1; try { localStorage.setItem('r139_q', v); } catch (e) { } }, qk);
+  seg('sQ', v => { GAME.qPref = v; setQuality(v); REN.scale = 1; REN.maxPx = 2560 * 1440; PACE.keep = {}; PACE.fail = {}; PACE.base = 1 / 60; paceReset(40); try { localStorage.setItem('r139_q', v); } catch (e) { } }, qk);
   const sl = $('sLiv'); LIVERIES.forEach((L, i) => { const b = document.createElement('button'); const c = v => 'rgb(' + v.map(x => Math.round(Math.pow(x, 1 / 2.2) * 255)).join(',') + ')'; b.style.background = c(L.body); b.innerHTML = '<i style="background:' + c(L.accent) + '"></i>'; b.dataset.v = i; b.title = L.name; b.setAttribute('aria-label', L.name); b.setAttribute('aria-pressed', i === 0 ? 'true' : 'false'); sl.appendChild(b); });
   // 車款按鈕與介紹卡
   const sc = $('sCar');

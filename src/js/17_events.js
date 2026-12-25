@@ -127,32 +127,33 @@ function buildTriangle(mb) {
   mb.col(0.1, 0.1, 0.1, 1); mb.box(0, 0.02, -0.12, 0.2, 0.01, 0.12);
 }
 function buildHazards() {
-  const mb = new MB(8192), lamps = new MB(512), tr = {};
+  const mb = new MB(4096), mk = new MB(4096), lamps = new MB(512), tr = {}; // 緩衝車、油罐車各一組，看不到時整組略過
   const T = HAZ.truck, K = HAZ.tanker;
   mb.m = hazardFrame(T.s, T.d); lamps.m = mb.m; buildAttenuatorTruck(mb, lamps);
-  mb.m = hazardFrame(K.s, K.d); lamps.m = mb.m; buildTanker(mb, lamps);
-  mb.m = null; lamps.m = null;
+  mk.m = hazardFrame(K.s, K.d); lamps.m = mk.m; buildTanker(mk, lamps);
+  mb.m = mk.m = lamps.m = null;
   // 錐形筒：緩衝車後方，排在該車道內
   for (let k = 0; k < 5; k++) { const s = T.s0 - 5 - k * 5, d = T.d - 0.9 + k * 0.42; const t = trackAt(s, tr); const x = t.x + t.nx * d, z = t.z + t.nz * d; buildCone(mb, x, z, t.y - t.bank * d); }
   // 三角警示架：油罐車後方 25 公尺
-  { const s = K.s0 - 26, d = K.d; mb.m = hazardFrame(s, d); M4.mul(mb.m, mb.m, M4.rotY(M4.create(), PI)); buildTriangle(mb); mb.m = null; }
+  { const s = K.s0 - 26, d = K.d; mk.m = hazardFrame(s, d); M4.mul(mk.m, mk.m, M4.rotY(M4.create(), PI)); buildTriangle(mk); mk.m = null; }
   // 事前警告標誌
   signPost(mb, T.s0 - 150, -(trackAt(T.s0 - 150, tr).hw + BARRIER_OFF + 1.4), PL.ROADWORK, [0, 0.23, 0.5, 0.77], 1.6, 1.25, 1.9);
-  signPost(mb, HAZ.oil.sc - HAZ.oil.ls - 150, -(trackAt(HAZ.oil.sc - 150, tr).hw + BARRIER_OFF + 1.4), PL.ROADWORK, [0.5, 0.23, 1, 0.77], 1.6, 1.25, 1.9);
-  HAZ.mesh = mb.build(); HAZ.lamps = lamps.build();
+  signPost(mk, HAZ.oil.sc - HAZ.oil.ls - 150, -(trackAt(HAZ.oil.sc - 150, tr).hw + BARRIER_OFF + 1.4), PL.ROADWORK, [0.5, 0.23, 1, 0.77], 1.6, 1.25, 1.9);
+  HAZ.mesh = [mb.build(true), mk.build(true)]; HAZ.lamps = lamps.build();
 }
 function drawHazards(phase) {
   if (phase !== 0 || !HAZ.mesh) return;
+  const see = HAZ.mesh.filter(m => sphereInFrustum(CAM.planes, m.cx, m.cy, m.cz, m.r) && Math.hypot(m.cx - CAM.pos[0], m.cz - CAM.pos[2]) - m.r < 1200);
   useProg(PROGS.static); bindTex(0, TEX.prop, gl.TEXTURE_2D_ARRAY); gl.disable(gl.CULL_FACE);
-  gl.bindVertexArray(HAZ.mesh.vao); gl.drawElements(gl.TRIANGLES, HAZ.mesh.count, HAZ.mesh.itype, 0);
-  if (fract(CAM.time * 1.25) < 0.55) { gl.bindVertexArray(HAZ.lamps.vao); gl.drawElements(gl.TRIANGLES, HAZ.lamps.count, HAZ.lamps.itype, 0); }
+  for (const m of see) drawPart(m, 0, m.count);
+  if (see.length && fract(CAM.time * 1.25) < 0.55) { gl.bindVertexArray(HAZ.lamps.vao); gl.drawElements(gl.TRIANGLES, HAZ.lamps.count, HAZ.lamps.itype, 0); }
   gl.enable(gl.CULL_FACE);
   drawHearts();
 }
-function drawHazardsShadow(ci, C) {
-  if (!HAZ.mesh) return;
+function drawHazardsShadow(ci, part, n) {
+  if (!HAZ.mesh || !propsTurn(ci, part, n)) return;
   useProg(PROGS.sh_static); gl.disable(gl.CULL_FACE);
-  gl.bindVertexArray(HAZ.mesh.vao); gl.drawElements(gl.TRIANGLES, HAZ.mesh.count, HAZ.mesh.itype, 0);
+  for (const m of HAZ.mesh) if (shadowSees(ci, m.cx, m.cy, m.cz, m.r)) drawPart(m, m.cut[1], m.cut[3]);
   gl.enable(gl.CULL_FACE);
 }
 

@@ -186,7 +186,6 @@ function gridMesh(x0, z0, cell, nx, nz, hAt, attr, skirt) { // 中景／遠景�
 }
 
 function buildTerrainMeshes() {
-  TERRAIN.chunks = [];
   const cell = TG.cell, C = TG.chunk, nx = TG.nx, nz = TG.nz, V = C + 1;
   // 共享索引（含裙邊）
   const mkIdx = (st) => {
@@ -201,9 +200,17 @@ function buildTerrainMeshes() {
     }
     return new Uint16Array(idx);
   };
-  const i1 = mkIdx(1), i2 = mkIdx(2), i4 = mkIdx(4);
-  const mkIB = d => { const b = gl.createBuffer(); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); return { b, n: d.length }; };
-  TERRAIN.ibs = [mkIB(i1), mkIB(i2), mkIB(i4)];
+  // 每 GN 塊地形合成一組，共用同一份頂點緩衝區；索引（三種疏密 × GN 塊）所有組共用
+  const nvert = V * V + 4 * V, GN = Math.floor(65535 / nvert), pat = [mkIdx(1), mkIdx(2), mkIdx(4)], ix = new Uint16Array(GN * (pat[0].length + pat[1].length + pat[2].length)); let io = 0;
+  TERRAIN.lod = pat.map(p => { const o = io; for (let j = 0; j < GN; j++) for (let k = 0; k < p.length; k++) ix[io++] = p[k] + j * nvert; return { o, n: p.length }; });
+  TERRAIN.ib = gl.createBuffer(); gl.bindVertexArray(null); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, TERRAIN.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, ix, gl.STATIC_DRAW);
+  TERRAIN.groups = []; let grp = [];
+  const flush = () => {
+    if (!grp.length) return;
+    const vao = gl.createVertexArray(), vb = gl.createBuffer(), I = grp[0].I; gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, grp.length * nvert * I.stride, gl.STATIC_DRAW); bindLayout(I);
+    grp.forEach((c, j) => { gl.bufferSubData(gl.ARRAY_BUFFER, j * nvert * I.stride, c.I.data); c.j = j; }); for (const c of grp) c.I = null;
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, TERRAIN.ib); gl.bindVertexArray(null); TERRAIN.groups.push({ vao, chunks: grp }); grp = [];
+  };
   // render heights (下挖路肩帶)
   const HR = new Float32Array(nx * nz);
   const tr = {};
@@ -213,7 +220,6 @@ function buildTerrainMeshes() {
     HR[o] = h;
   }
   TG.HR = HR;
-  const nvert = V * V + 4 * V;
   for (let cz = 0; cz < (nz - 1) / C; cz++) for (let cx = 0; cx < (nx - 1) / C; cx++) {
     let minD = 1e9;
     for (let z = 0; z <= C; z += 4) for (let x = 0; x <= C; x += 4) minD = Math.min(minD, Math.abs(TG.D[(cz * C + z) * nx + cx * C + x]));
@@ -242,12 +248,13 @@ function buildTerrainMeshes() {
       for (let j = 0; j < 4; j++) { Nn[k * 4 + j] = Nn[src * 4 + j]; M0[k * 4 + j] = M0[src * 4 + j]; M1[k * 4 + j] = M1[src * 4 + j]; M2[k * 4 + j] = M2[src * 4 + j]; }
     };
     for (let i = 0; i <= C; i++) { sk(0, i, i); sk(1, i, C * V + i); sk(2, i, i * V); sk(3, i, i * V + C); }
-    const m = mkVAO([{ loc: 0, data: P, size: 3 }, { loc: 1, data: Nn, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
-    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], null);
+    const m = { I: interleave([{ loc: 0, data: P, size: 3 }, { loc: 1, data: Nn, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
+    { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }]) };
     m.cx = TG.x0 + (cx + 0.5) * C * cell; m.cz = TG.z0 + (cz + 0.5) * C * cell; m.cy = (y0 + y1) / 2;
     m.r = Math.hypot(C * cell * 0.71, (y1 - y0) / 2 + 12);
-    TERRAIN.chunks.push(m);
+    grp.push(m); if (grp.length === GN) flush();
   }
+  flush();
   buildBackTerrain();
   buildSeaMap();
 }

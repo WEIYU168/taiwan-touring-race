@@ -231,7 +231,7 @@ function buildLeafTex() {
 }
 
 // ───────────────────────── 建物、標誌貼圖 ─────────────────────────
-const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TILE_G: 5, CORR: 6, STEEL: 7, DOOR: 8, FRIEZE: 9, STONE: 10, GLASS: 11, WIN: 12, CHEV: 13, SPEED: 14, WARN: 15, SHIELD: 16, KM0: 17, KM1: 18, DIR: 19, BROWN: 20, PLAQUE: 21, SHOPSIGN: 22, INFO: 23, BROWN2: 28, WARN3: 30, ARROWB: 31, TMA: 32, ROADWORK: 33, BANNER2: 29, BANNER: 24, LIGHT: 25, WARN2: 26, TILEWALL: 27, KSIGN: 34, LSIGN: 35, SHOPO: 36, FACADE2: 37, GATEPL: 38, BOARD: 39, TYRE: 40, CANVAS: 41, WOOD: 42 };
+const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TYRE: 5, CORR: 6, STEEL: 7, DOOR: 8, FRIEZE: 9, STONE: 10, GLASS: 11, CANVAS: 12, CHEV: 13, SPEED: 14, WARN: 15, SHIELD: 16, KM0: 17, KM1: 18, DIR: 19, BROWN: 20, PLAQUE: 21, SHOPSIGN: 22, INFO: 23, BROWN2: 28, WARN3: 30, ARROWB: 31, TMA: 32, ROADWORK: 33, BANNER2: 29, BANNER: 24, LIGHT: 25, WARN2: 26, WOOD: 27, KSIGN: 34, LSIGN: 35, SHOPO: 36, FACADE2: 37, GATEPL: 38, BOARD: 39 };
 function buildPropTex() {
   const S = 512, L = [], R = mulberry32(4242);
   const C = () => { const c = mkCanvas(S); return [c, c.getContext('2d')]; };
@@ -268,11 +268,7 @@ function buildPropTex() {
   for (let k = 0; k < 16; k++) { const g = x.createLinearGradient(k * 32, 0, k * 32 + 32, 0); g.addColorStop(0, '#6e2c0c'); g.addColorStop(0.3, '#d9701f'); g.addColorStop(0.5, '#f2a03c'); g.addColorStop(0.75, '#c85e1a'); g.addColorStop(1, '#6e2c0c'); x.fillStyle = g; x.fillRect(k * 32, 0, 32, S); }
   for (let y = 0; y < S; y += 64) { x.fillStyle = 'rgba(40,14,4,0.45)'; x.fillRect(0, y, S, 5); x.fillStyle = 'rgba(255,220,150,0.25)'; x.fillRect(0, y + 5, S, 3); }
   noiseOver(x, 0.05, 2500); L.push(c);
-  // 5 灰黑板瓦
-  [c, x] = C(); x.fillStyle = '#3d3c3b'; x.fillRect(0, 0, S, S);
-  for (let k = 0; k < 16; k++) { const g = x.createLinearGradient(k * 32, 0, k * 32 + 32, 0); g.addColorStop(0, '#1c1b1b'); g.addColorStop(0.4, '#55524f'); g.addColorStop(0.6, '#6b6763'); g.addColorStop(1, '#1c1b1b'); x.fillStyle = g; x.fillRect(k * 32, 0, 32, S); }
-  for (let y = 0; y < S; y += 48) { x.fillStyle = 'rgba(0,0,0,0.5)'; x.fillRect(0, y, S, 4); }
-  noiseOver(x, 0.08, 5000); L.push(c);
+  L.push(null); // 5 輪胎牆（最後補上）
   // 6 浪板（白，頂點色上色）
   [c, x] = C(); for (let k = 0; k < 32; k++) { const g = x.createLinearGradient(k * 16, 0, k * 16 + 16, 0); g.addColorStop(0, '#a8a8a8'); g.addColorStop(0.5, '#ffffff'); g.addColorStop(1, '#a8a8a8'); x.fillStyle = g; x.fillRect(k * 16, 0, 16, S); }
   streaks(x, 30, 0.22); L.push(c);
@@ -290,8 +286,7 @@ function buildPropTex() {
   // 11 玻璃帷幕
   [c, x] = C(); x.fillStyle = '#e8e8e4'; x.fillRect(0, 0, S, S);
   for (let r = 0; r < 2; r++) for (let k = 0; k < 2; k++) { const g = x.createLinearGradient(0, r * 256, 0, r * 256 + 256); g.addColorStop(0, '#7fa3b8'); g.addColorStop(1, '#263842'); x.fillStyle = g; x.fillRect(k * 256 + 12, r * 256 + 12, 232, 232); x.fillStyle = 'rgba(255,255,255,0.16)'; x.beginPath(); x.moveTo(k * 256 + 40, r * 256 + 12); x.lineTo(k * 256 + 130, r * 256 + 12); x.lineTo(k * 256 + 60, r * 256 + 244); x.lineTo(k * 256 + 12, r * 256 + 244); x.fill(); } L.push(c);
-  // 12 單窗（農舍）
-  [c, x] = C(); x.fillStyle = '#ebe7dc'; x.fillRect(0, 0, S, S); x.fillStyle = '#6b6f6e'; x.fillRect(140, 120, 232, 220); { const g = x.createLinearGradient(0, 130, 0, 330); g.addColorStop(0, '#506a78'); g.addColorStop(1, '#1e2a30'); x.fillStyle = g; x.fillRect(150, 130, 212, 200); } x.fillStyle = '#c8cac8'; x.fillRect(252, 130, 8, 200); streaks(x, 12, 0.16); noiseOver(x, 0.05, 2500); L.push(c);
+  L.push(null); // 12 帆布棚（最後補上）
   // 13 彎道導標（黃底黑箭）
   [c, x] = C(); x.fillStyle = '#f6c40e'; x.fillRect(0, 0, S, S); x.fillStyle = '#111'; x.beginPath(); x.moveTo(120, 40); x.lineTo(250, 40); x.lineTo(400, 256); x.lineTo(250, 472); x.lineTo(120, 472); x.lineTo(270, 256); x.fill(); x.strokeStyle = '#111'; x.lineWidth = 14; x.strokeRect(7, 7, S - 14, S - 14); L.push(c);
   // 14 速限（左 40、右 50）
@@ -335,8 +330,7 @@ function buildPropTex() {
   // 26 警告標誌 2（左：險降坡；右：岔路）
   [c, x] = C(); x.clearRect(0, 0, S, S); for (let k = 0; k < 2; k++) { const ox = k * 256; x.fillStyle = '#d6221f'; x.beginPath(); x.moveTo(ox + 128, 140); x.lineTo(ox + 250, 356); x.lineTo(ox + 6, 356); x.fill(); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(ox + 128, 182); x.lineTo(ox + 214, 336); x.lineTo(ox + 42, 336); x.fill(); x.fillStyle = '#111';
     if (!k) { x.beginPath(); x.moveTo(ox + 78, 326); x.lineTo(ox + 178, 326); x.lineTo(ox + 78, 268); x.fill(); } else { x.fillRect(ox + 120, 236, 16, 92); x.fillRect(ox + 88, 276, 80, 14); } } L.push(c);
-  // 27 外牆二丁掛磚（暖色）
-  [c, x] = C(); x.fillStyle = '#cfc8b8'; x.fillRect(0, 0, S, S); for (let r = 0; r < 32; r++) for (let k = -1; k < 8; k++) { const g = 0.86 + R() * 0.2; x.fillStyle = rgb(226 * g, 214 * g, 190 * g); x.fillRect(k * 64 + (r % 2) * 32 + 1, r * 16 + 1, 62, 14); } streaks(x, 18, 0.12); L.push(c);
+  L.push(null); // 27 仿木（最後補上）
   // 28 觀光指示 2（墾丁、大鵬灣）
   [c, x] = C(); x.clearRect(0, 0, S, S);
   ['南灣', '墾丁大街', '船帆石', '鵝鑾鼻燈塔', '龍磐公園', '風吹砂', '鵬灣跨海大橋', '大鵬灣國際賽車場'].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 128; x.fillStyle = '#6b3f1d'; x.beginPath(); x.roundRect(ox + 6, oy + 14, 244, 100, 10); x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 4; x.beginPath(); x.roundRect(ox + 13, oy + 21, 230, 86, 7); x.stroke(); text(x, d, ox + 128, oy + 66, 30, '#fff', '700', 'center', 214); }); L.push(c);
@@ -385,14 +379,14 @@ function buildPropTex() {
   ['墾丁國家公園', '鵝鑾鼻', '大鵬灣', '139'].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 256; x.fillStyle = '#173f7c'; x.fillRect(ox + 4, oy + 86, 248, 84); x.strokeStyle = '#e8c04a'; x.lineWidth = 7; x.strokeRect(ox + 9, oy + 91, 238, 74); text(x, d, ox + 128, oy + 131, d.length > 4 ? 38 : 52, '#f7dc7a', '800', 'center', 220); }); L.push(c);
   // 39 賽道看板（2×4，通用字樣）
   [c, x] = C(); [['TAIWAN TOURING CUP', '#0b6b3a', '#fff'], ['大鵬灣國際賽車場', '#c8181c', '#fff'], ['SPEED  FORMOSA', '#101216', '#f6c40e'], ['139 RIDGE RACING', '#f4f4f0', '#0b3f8a'], ['南台灣賽車節', '#0e5ea8', '#fff'], ['APEX', '#f6c40e', '#111'], ['安全第一 SAFETY', '#f4f4f0', '#c8181c'], ['PIT LANE', '#22262c', '#7fd6ff']].forEach((d, i) => { const ox = (i % 2) * 256, oy = (i / 2 | 0) * 128; x.fillStyle = d[1]; x.fillRect(ox, oy, 256, 128); x.fillStyle = d[2]; x.globalAlpha = 0.9; x.beginPath(); x.moveTo(ox, oy + 104); x.lineTo(ox + 256, oy + 88); x.lineTo(ox + 256, oy + 98); x.lineTo(ox, oy + 116); x.fill(); x.globalAlpha = 1; text(x, d[0], ox + 128, oy + 52, 34, d[2], '800', 'center', 232); }); noiseOver(x, 0.03, 1200); L.push(c);
-  // 40 輪胎牆
+  // 5 輪胎牆
   [c, x] = C(); x.fillStyle = '#0c0c0d'; x.fillRect(0, 0, S, S);
   for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) { const ox = k * 128, oy = r * 128, paint = r === 1 ? '#d8d6d0' : r === 2 ? '#b8201c' : '#26272a'; const g = x.createLinearGradient(ox, 0, ox + 128, 0); g.addColorStop(0, '#050505'); g.addColorStop(0.5, paint); g.addColorStop(1, '#050505'); x.fillStyle = g; x.beginPath(); x.roundRect(ox + 3, oy + 6, 122, 116, 34); x.fill(); x.fillStyle = 'rgba(0,0,0,0.5)'; for (let q = 0; q < 6; q++) x.fillRect(ox + 8, oy + 28 + q * 13, 112, 3); }
-  noiseOver(x, 0.08, 3500); L.push(c);
-  // 41 帆布棚（白底直條，條紋由頂點色上色）
-  [c, x] = C(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); for (let k = 0; k < 8; k += 2) { x.fillStyle = '#5c5c5c'; x.fillRect(k * 64, 0, 64, S); } streaks(x, 12, 0.12); noiseOver(x, 0.04, 2000); L.push(c);
-  // 42 仿木（水泥仿木欄杆、木棧道）
-  [c, x] = C(); x.fillStyle = '#86684a'; x.fillRect(0, 0, S, S); for (let i = 0; i < 420; i++) { const b = 0.55 + R() * 0.6; x.fillStyle = `rgba(${120 * b | 0},${90 * b | 0},${62 * b | 0},0.35)`; x.fillRect(0, R() * S, S, 1 + R() * 5); } for (let k = 0; k < 8; k++) { x.fillStyle = 'rgba(20,12,6,0.5)'; x.fillRect(0, k * 64, S, 4); } L.push(c);
+  noiseOver(x, 0.08, 3500); L[5] = c;
+  // 12 帆布棚（白底直條，條紋由頂點色上色）
+  [c, x] = C(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); for (let k = 0; k < 8; k += 2) { x.fillStyle = '#5c5c5c'; x.fillRect(k * 64, 0, 64, S); } streaks(x, 12, 0.12); noiseOver(x, 0.04, 2000); L[12] = c;
+  // 27 仿木（水泥仿木欄杆、木棧道）
+  [c, x] = C(); x.fillStyle = '#86684a'; x.fillRect(0, 0, S, S); for (let i = 0; i < 420; i++) { const b = 0.55 + R() * 0.6; x.fillStyle = `rgba(${120 * b | 0},${90 * b | 0},${62 * b | 0},0.35)`; x.fillRect(0, R() * S, S, 1 + R() * 5); } for (let k = 0; k < 8; k++) { x.fillStyle = 'rgba(20,12,6,0.5)'; x.fillRect(0, k * 64, S, 4); } L[27] = c;
   TEX.prop = texArray(L, S, S, { flipV: true }); // 翻正：否則牌樓匾額、路牌、橫幅、店招的字全是倒的
 }
 

@@ -38,7 +38,7 @@ layout(std140) uniform Frame {
   vec4 uFog;      // x density, y falloff, z base height, w haze density
   vec4 uFogCol;   // rgb tint, w unused
   vec4 uShadowP;  // x texel0, y texel1, z radius0, w radius1
-  vec4 uMisc;     // x lod/alpha bias, y pass flag, z,w spare
+  vec4 uMisc;     // y 夜間亮燈程度，其餘未用
 };
 `;
 const GLSL_LIGHT = `
@@ -136,30 +136,52 @@ async function progsReady() {
 function useProg(P) { if (P.sh) checkProg(P); gl.useProgram(P.p); return P; }
 
 // generic VAO: attribs = [{loc,data,size,type?,norm?,div?,int?}], idx
-function mkVAO(attribs, idx, dyn) {
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const bufs = [];
-  for (const a of attribs) {
-    const b = a.buf || gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    if (a.data) gl.bufferData(gl.ARRAY_BUFFER, a.data, a.dyn ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW);
-    const type = a.type || gl.FLOAT;
-    gl.enableVertexAttribArray(a.loc);
-    gl.vertexAttribPointer(a.loc, a.size, type, !!a.norm, a.stride || 0, a.offset || 0);
-    if (a.div) gl.vertexAttribDivisor(a.loc, a.div);
-    bufs.push(b);
-  }
+// 各項頂點資料交錯排進同一個緩衝區。分成 3～6 份的話，顯示驅動程式每幀要登記的資料區多好幾倍，光登記就很耗處理器
+function interleave(attribs) {
+  let w = 0; const lay = attribs.map(a => { const type = a.type || gl.FLOAT, n = type === gl.FLOAT ? a.size : 1, L = { loc: a.loc, size: a.size, type, norm: !!a.norm, at: w, n }; w += n; return L; }); // 以 4 位元組為單位；位元組型的屬性一律 4 個一組
+  const nv = Math.floor(attribs[0].data.length / attribs[0].size), out = new Uint32Array(nv * w);
+  attribs.forEach((a, k) => { const n = lay[k].n, src = new Uint32Array(a.data.buffer, a.data.byteOffset, nv * n); for (let v = 0, p = lay[k].at, q = 0; v < nv; v++, p += w) for (let e = 0; e < n; e++) out[p + e] = src[q++]; });
+  return { data: out, nv, stride: w * 4, lay };
+}
+function bindLayout(I) { for (const L of I.lay) { gl.enableVertexAttribArray(L.loc); gl.vertexAttribPointer(L.loc, L.size, L.type, L.norm, I.stride, L.at * 4); } }
+function mkVAO(attribs, idx) {
+  const I = interleave(attribs), vao = gl.createVertexArray(), vb = gl.createBuffer();
+  gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, I.data, gl.STATIC_DRAW); bindLayout(I);
   let ib = null, itype = gl.UNSIGNED_SHORT, count = 0;
   if (idx) {
-    ib = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-    itype = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
-    count = idx.length;
+    ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    itype = idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT; count = idx.length;
   }
-  gl.bindVertexArray(null);
-  return { vao, bufs, ib, itype, count };
+  gl.bindVertexArray(null); I.data = null;
+  return { vao, vb, I, ib, itype, count };
+}
+// 併批：同一種格式的許多靜態模型放進同一個大緩衝區。畫的時候不必切換資料來源，相鄰的部分還會自動接成一次畫完。
+// add 的 groups 把索引分成幾類，同一類的排在一起；part.g ＝ 各類的 [起點, 數量, 起點, 數量…]
+class Arena {
+  constructor() { this.parts = []; this.nv = 0; this.ni = 0; }
+  add(attribs, groups) {
+    const p = { I: interleave(attribs), groups, base: this.nv, g: [], count: 0 };
+    for (const q of groups) p.count += q.length; this.nv += p.I.nv; this.ni += p.count; this.parts.push(p); return p;
+  }
+  build() {
+    if (!this.nv) return null;
+    const I = this.parts[0].I, big = this.nv > 65535, idx = big ? new Uint32Array(this.ni) : new Uint16Array(this.ni), vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, this.nv * I.stride, gl.STATIC_DRAW); bindLayout(I);
+    for (const p of this.parts) gl.bufferSubData(gl.ARRAY_BUFFER, p.base * I.stride, p.I.data);
+    let o = 0; for (let k = 0; k < this.parts[0].groups.length; k++) for (const p of this.parts) { const q = p.groups[k], b = p.base, n = q.length; p.g.push(o, n); for (let e = 0; e < n; e++) idx[o++] = q[e] + b; }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gl.bindVertexArray(null);
+    for (const p of this.parts) p.I = p.groups = null; I.data = null;
+    return { vao, vb, I, ib, itype: big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, count: o };
+  }
+}
+// 收集要畫的索引範圍（首尾相接的自動合併），再一次送出
+const _run = [];
+function runAdd(o, n) { const k = _run.length; if (!n) return; if (k && _run[k - 2] + _run[k - 1] === o) _run[k - 1] += n; else _run.push(o, n); }
+function runDraw(m) {
+  if (!_run.length) return;
+  const z = m.itype === gl.UNSIGNED_INT ? 4 : 2; gl.bindVertexArray(m.vao);
+  for (let k = 0; k < _run.length; k += 2) { gl.drawElements(gl.TRIANGLES, _run[k + 1], m.itype, _run[k] * z); REN.stats.tris += _run[k + 1] / 3; }
+  _run.length = 0;
 }
 
 // ───────────────────────── static mesh builder ─────────────────────────
@@ -169,6 +191,7 @@ class MB {
     this.p = new Float32Array(cap * 3); this.n = new Float32Array(cap * 3); this.t = new Float32Array(cap * 3);
     this.c = new Uint8Array(cap * 4); this.i = new Uint32Array(this.icap);
     this.nv = 0; this.ni = 0;
+    this.k = new Uint8Array(cap); this.g = 0;   // 每個三角形的分組：1＝封閉實體（背面看不到，可剔除）、2＝小零件（影子看不出來）
     this.cr = 255; this.cg = 255; this.cb = 255; this.ca = 255; this.layer = -1;
     this.m = null; this.tmp = [0, 0, 0];
   }
@@ -178,7 +201,8 @@ class MB {
     this.p = g(Float32Array, this.p, 3); this.n = g(Float32Array, this.n, 3); this.t = g(Float32Array, this.t, 3); this.c = g(Uint8Array, this.c, 4);
     this.cap = cap;
   }
-  _growI() { const a = new Uint32Array(this.icap * 2); a.set(this.i); this.i = a; this.icap *= 2; }
+  _growI() { const a = new Uint32Array(this.icap * 2); a.set(this.i); this.i = a; this.icap *= 2; const k = new Uint8Array(this.icap / 3 + 1); k.set(this.k); this.k = k; }
+  solid(small) { const m = this.m; return (m && m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9]) + m[8] * (m[1] * m[6] - m[2] * m[5]) < 0 ? 0 : 1) | (small ? 2 : 0); } // 鏡像過的座標正反面會對調，不剔除
   col(r, g, b, a = 1) { this.cr = sat(r) * 255 | 0; this.cg = sat(g) * 255 | 0; this.cb = sat(b) * 255 | 0; this.ca = sat(a) * 255 | 0; return this; }
   hex(h, a = 1) { return this.col((h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255, a); }
   lay(l) { this.layer = l; return this; }
@@ -197,8 +221,8 @@ class MB {
     this.c[k * 4] = this.cr; this.c[k * 4 + 1] = this.cg; this.c[k * 4 + 2] = this.cb; this.c[k * 4 + 3] = this.ca;
     return this.nv++;
   }
-  tri(a, b, c) { if (this.ni + 3 > this.icap) this._growI(); this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c; }
-  quad(a, b, c, d) { if (this.ni + 6 > this.icap) this._growI(); const i = this.i; i[this.ni++] = a; i[this.ni++] = b; i[this.ni++] = c; i[this.ni++] = a; i[this.ni++] = c; i[this.ni++] = d; }
+  tri(a, b, c) { if (this.ni + 3 > this.icap) this._growI(); this.k[this.ni / 3] = this.g; this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c; }
+  quad(a, b, c, d) { if (this.ni + 6 > this.icap) this._growI(); const i = this.i, t = this.ni / 3; this.k[t] = this.k[t + 1] = this.g; i[this.ni++] = a; i[this.ni++] = b; i[this.ni++] = c; i[this.ni++] = a; i[this.ni++] = c; i[this.ni++] = d; }
   // flat quad from 4 points (ccw seen from the normal side), uv rect
   q4(a, b, c, d, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
@@ -211,6 +235,8 @@ class MB {
   box(cx, cy, cz, hx, hy, hz, uvm = 0, faces = 63) {
     if (this.lo && (hx < 0.0085) + (hy < 0.0085) + (hz < 0.0085) > 1) return; // 簡化版不畫細鐵條
     const x0 = cx - hx, x1 = cx + hx, y0 = cy - hy, y1 = cy + hy, z0 = cz - hz, z1 = cz + hz;
+    // 六面都有才能省略背面；缺了幾面的盒子會看到內側，要雙面畫（faces 加 64＝缺的那幾面確定看不到，例如貼牆的一面）
+    this.g = this.solid(Math.max(hx, hy, hz) < 0.13 || (hx < 0.032) + (hy < 0.032) + (hz < 0.032) > 1) & ((faces & 63) === 63 || faces & 64 ? 3 : 2);
     const U = (w) => uvm ? w / uvm : 1;
     if (faces & 1) this.q4([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], 0, 0, U(hz * 2), U(hy * 2)); // +X
     if (faces & 2) this.q4([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], 0, 0, U(hz * 2), U(hy * 2)); // -X
@@ -218,10 +244,12 @@ class MB {
     if (faces & 8) this.q4([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], 0, 0, U(hx * 2), U(hz * 2)); // -Y
     if (faces & 16) this.q4([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], 0, 0, U(hx * 2), U(hy * 2)); // +Z
     if (faces & 32) this.q4([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], 0, 0, U(hx * 2), U(hy * 2)); // -Z
+    this.g = 0;
   }
-  // cylinder / cone along Y from y0 to y1
+  // 沿 Y 軸的圓柱、圓錐。有頂蓋就省略背面；離地、會從下面看到的要加底蓋（capBot）
   cyl(cx, y0, cz, r0, r1, h, seg = 10, capTop = true, capBot = false, vScale = 1) {
     if (this.lo) seg = Math.max(4, Math.ceil(seg * 0.5));
+    this.g = capTop || r1 < 0.001 ? this.solid(Math.max(r0, r1) < 0.032 || Math.max(r0, r1, h) < 0.13) : 0;
     const base = this.nv; const sl = (r0 - r1) / h;
     for (let i = 0; i <= seg; i++) {
       const a = i / seg * TAU, c = Math.cos(a), s = Math.sin(a);
@@ -232,6 +260,7 @@ class MB {
     for (let i = 0; i < seg; i++) { const a = base + i * 2; this.quad(a, a + 1, a + 3, a + 2); }
     if (capTop && r1 > 0.001) { const c0 = this.v(cx, y0 + h, cz, 0, 1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) { const a = i / seg * TAU; this.v(cx + Math.cos(a) * r1, y0 + h, cz + Math.sin(a) * r1, 0, 1, 0, .5, .5); } for (let i = 0; i < seg; i++) this.tri(c0, b + i + 1, b + i); }
     if (capBot) { const c0 = this.v(cx, y0, cz, 0, -1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) { const a = i / seg * TAU; this.v(cx + Math.cos(a) * r0, y0, cz + Math.sin(a) * r0, 0, -1, 0, .5, .5); } for (let i = 0; i < seg; i++) this.tri(c0, b + i, b + i + 1); }
+    this.g = 0;
   }
   // surface of revolution around Y. profile = [[r,y],...] bottom→top
   lathe(cx, cy, cz, prof, seg = 16, sx = 1, sz = 1) {
@@ -257,7 +286,9 @@ class MB {
         this.v(cx + c * cp * rx, cy + sp * ry, cz + s * cp * rz, nx / l, ny / l, nz / l, i / seg, j / rings);
       }
     }
+    this.g = this.solid(Math.max(rx, ry, rz) < 0.13);
     for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) { const a = base + j * (seg + 1) + i; this.quad(a, a + seg + 1, a + seg + 2, a + 1); }
+    this.g = 0;
   }
   append(o) { // append another MB (already transformed)
     const base = this.nv;
@@ -266,6 +297,7 @@ class MB {
     this.p.set(o.p.subarray(0, o.nv * 3), this.nv * 3); this.n.set(o.n.subarray(0, o.nv * 3), this.nv * 3);
     this.t.set(o.t.subarray(0, o.nv * 3), this.nv * 3); this.c.set(o.c.subarray(0, o.nv * 4), this.nv * 4);
     for (let k = 0; k < o.ni; k++) this.i[this.ni + k] = o.i[k] + base;
+    this.k.set(o.k.subarray(0, o.ni / 3), this.ni / 3);
     this.nv += o.nv; this.ni += o.ni;
   }
   bounds() {
@@ -274,17 +306,30 @@ class MB {
     const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, cz = (z0 + z1) / 2;
     return { cx, cy, cz, r: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 };
   }
-  build() {
+  // 依分組重排三角形 →〔實體小零件｜實體｜雙面｜雙面小零件〕，畫面分「剔除背面」「雙面」兩段畫，陰影只畫中間兩段
+  _sort() {
+    const src = new Uint32Array(this.ni), cut = [0], nt = this.ni / 3; let o = 0;
+    for (const g of [3, 1, 0, 2]) { for (let t = 0; t < nt; t++) if (this.k[t] === g) { const b = t * 3; src[o] = this.i[b]; src[o + 1] = this.i[b + 1]; src[o + 2] = this.i[b + 2]; o += 3; } cut.push(o); }
+    return { src, cut };
+  }
+  _attr(small) {
+    const nv = this.nv, n = this.n; let q = null;
+    if (small) { q = new Int8Array(nv * 4); for (let v = 0; v < nv; v++) { q[v * 4] = Math.round(n[v * 3] * 127); q[v * 4 + 1] = Math.round(n[v * 3 + 1] * 127); q[v * 4 + 2] = Math.round(n[v * 3 + 2] * 127); } }
+    return [{ loc: 0, data: this.p.subarray(0, nv * 3), size: 3 }, small ? { loc: 1, data: q, size: 4, type: gl.BYTE, norm: true } : { loc: 1, data: n.subarray(0, nv * 3), size: 3 },
+      { loc: 2, data: this.t.subarray(0, nv * 3), size: 3 }, { loc: 3, data: this.c.subarray(0, nv * 4), size: 4, type: gl.UNSIGNED_BYTE, norm: true }];
+  }
+  // sorted：靜態場景用（分組排序、法線壓成位元組）
+  build(sorted) {
     if (!this.nv) return null;
-    const idx = this.nv < 65536 ? new Uint16Array(this.i.subarray(0, this.ni)) : this.i.slice(0, this.ni);
-    const m = mkVAO([
-      { loc: 0, data: this.p.subarray(0, this.nv * 3), size: 3 },
-      { loc: 1, data: this.n.subarray(0, this.nv * 3), size: 3 },
-      { loc: 2, data: this.t.subarray(0, this.nv * 3), size: 3 },
-      { loc: 3, data: this.c.subarray(0, this.nv * 4), size: 4, type: gl.UNSIGNED_BYTE, norm: true }
-    ], idx);
-    Object.assign(m, this.bounds());
+    const q = sorted ? this._sort() : null, src = q ? q.src : this.i.subarray(0, this.ni);
+    const m = mkVAO(this._attr(sorted), this.nv < 65536 ? new Uint16Array(src) : new Uint32Array(src));
+    Object.assign(m, this.bounds()); m.cut = q && q.cut;
     return m;
+  }
+  // 併入大緩衝區（Arena），分組同上
+  pack(ar) {
+    if (!this.nv) return null;
+    const { src, cut } = this._sort(); return Object.assign(ar.add(this._attr(true), [0, 1, 2, 3].map(k => src.subarray(cut[k], cut[k + 1]))), this.bounds());
   }
 }
 
@@ -333,10 +378,11 @@ function texArray(layers, w, h, o = {}) {
 }
 function bindTex(unit, tex, target) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target || gl.TEXTURE_2D, tex); }
 
-function mkColorTex(w, h, hdr, linear = true, alpha = false) {
+function mkColorTex(w, h, hdr, linear = true, alpha = false, mono = false) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  if (hdr && CAPS.floatRT && !alpha) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, w, h, 0, gl.RGB, gl.HALF_FLOAT, null);
+  if (mono) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+  else if (hdr && CAPS.floatRT && !alpha) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R11F_G11F_B10F, w, h, 0, gl.RGB, gl.HALF_FLOAT, null);
   else if (hdr && CAPS.halfRT) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
   else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, linear ? gl.LINEAR : gl.NEAREST);
@@ -348,7 +394,7 @@ function mkColorTex(w, h, hdr, linear = true, alpha = false) {
 function mkFBO(w, h, o = {}) {
   const f = { w, h, fb: gl.createFramebuffer(), tex: null, depth: null };
   gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
-  f.tex = mkColorTex(w, h, o.hdr !== false, true, !!o.a);
+  f.tex = mkColorTex(w, h, o.hdr !== false, true, !!o.a, !!o.mono);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex, 0);
   if (o.depthTex) { // 可取樣的深度貼圖（SSAO、光束遮罩用）
     f.dtex = gl.createTexture();
@@ -366,34 +412,17 @@ function mkFBO(w, h, o = {}) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   return f;
 }
-function mkMSAAFBO(w, h, samples) {
-  const f = { w, h, fb: gl.createFramebuffer() }, fmt = CAPS.floatRT ? gl.R11F_G11F_B10F : CAPS.halfRT ? gl.RGBA16F : gl.RGBA8, av = [...(gl.getInternalformatParameter(gl.RENDERBUFFER, fmt, gl.SAMPLES) || [])].filter(n => n <= samples);
-  samples = av.length ? Math.max(...av) : 0;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
-  f.color = gl.createRenderbuffer();
-  gl.bindRenderbuffer(gl.RENDERBUFFER, f.color);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, fmt, w, h);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, f.color);
-  f.depth = gl.createRenderbuffer();
-  gl.bindRenderbuffer(gl.RENDERBUFFER, f.depth);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
-  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, f.depth);
-  f.ok = samples > 1 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return f;
-}
 function delFBO(f) {
   if (!f) return;
   gl.deleteFramebuffer(f.fb);
   if (f.tex) gl.deleteTexture(f.tex);
   if (f.dtex) gl.deleteTexture(f.dtex);
   if (f.depth) gl.deleteRenderbuffer(f.depth);
-  if (f.color) gl.deleteRenderbuffer(f.color);
 }
-function mkShadowMap(size) {
-  const s = { size, fb: gl.createFramebuffer(), tex: gl.createTexture() };
+function mkShadowMap(size, sizeY = size) {
+  const s = { size, sizeY, fb: gl.createFramebuffer(), tex: gl.createTexture() };
   gl.bindTexture(gl.TEXTURE_2D, s.tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, sizeY, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);

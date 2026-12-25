@@ -25,7 +25,7 @@ void main(){
 }`;
 const VEG_FS = (defs) => GLSL_HEAD + defs + GLSL_LIGHT + `
 uniform sampler2DArray uTex0;
-in vec3 vW; in vec3 vN; in vec3 vUV; in vec4 vCol; in float vFade;
+in vec3 vW; in vec3 vN; in vec3 vUV; in vec4 vCol; in float vFade; uniform float uPre;
 out vec4 oCol;
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
 void main(){
@@ -37,8 +37,11 @@ void main(){
 #ifdef SHADOW
   if(a < thr) discard; oCol = vec4(0.);
 #else
-  if(vFade < .99 && ign(gl_FragCoord.xy) > vFade) discard;
-  if(uMisc.x > .5){ a = clamp((a - thr)/max(fwidth(a), .002) + .5, 0., 1.); if(a < .03) discard; } else { if(a < thr) discard; a = 1.; }
+#ifdef BAKE
+  if(a < thr) discard;
+#else
+  if(uPre > .5){ if(a < thr || vFade < .99 && ign(gl_FragCoord.xy) > vFade) discard; if(uPre < 1.5){ oCol = vec4(0.); return; } } // uPre：1 只留深度、0 深度已畫好只上色、2 一次畫完
+#endif
   vec3 base = t.rgb * vCol.rgb*vCol.rgb*1.7;
   base = mix(vec3(dot(base, vec3(.3,.58,.12)))*vec3(1.05,1.,.84), base, mix(.7, .78, opaque)); // 葉色彩度收斂
 #ifdef BAKE
@@ -51,7 +54,7 @@ void main(){
   float back = pow(max(dot(-V, uSun.xyz), 0.), 4.) * (1.-opaque);
   vec3 lit = base * (uSunCol.rgb * wrap * sh + ambientL(n) * mix(.8, 1.05, wrap));
   lit += base * vec3(1.15, 1.15, .5) * back * .38 * uSunCol.rgb * sh;
-  oCol = vec4(fogged(lit, vW), a);
+  oCol = vec4(fogged(lit, vW), 1.);
 #endif
 #endif
 }`;
@@ -71,8 +74,7 @@ in vec3 vW; in vec2 vQ; in vec3 vR; in vec3 vT; in vec4 vB; out vec4 oCol;
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
 void main(){
   vec4 t = texture(uTex0, vec3(vQ, vB.x));
-  if(t.a < .38) discard;
-  if(vB.z < .99 && ign(gl_FragCoord.xy) > vB.z) discard;
+  if(t.a < .38 || vB.z < .99 && ign(gl_FragCoord.xy) > vB.z) discard;
   vec3 base = t.rgb/max(t.a, .3) * mix(vec3(.86,.9,.86), vec3(1.1,1.07,1.02), vB.y);
   vec3 n = normalize(vR*(vQ.x-.5)*1.7 + vec3(0.,1.,0.)*(vQ.y-.4)*1.5 + vT*.5);
   float wrap = max((dot(n, uSun.xyz) + .42)/1.42, 0.);
@@ -83,6 +85,8 @@ void main(){
   oCol = vec4(fogged(lit, vW), 1.);
 }`;
 
+// 5、6 號屬性（每棵樹的位置、大小、方向、色調）從目前綁定的緩衝區第 o 個位元組開始讀
+const vegAt = o => { gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, o); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, o + 16); };
 // ── 網格產生器
 class VB {
   constructor() { this.p = []; this.n = []; this.t = []; this.c = []; this.i = []; }
@@ -91,11 +95,7 @@ class VB {
   build() {
     const m = mkVAO([{ loc: 0, data: new Float32Array(this.p), size: 3 }, { loc: 1, data: new Float32Array(this.n), size: 3 }, { loc: 2, data: new Float32Array(this.t), size: 3 },
     { loc: 3, data: new Uint8Array(this.c), size: 4, type: gl.UNSIGNED_BYTE, norm: true }], new Uint16Array(this.i));
-    m.instBuf = gl.createBuffer(); m.instCap = 0;
-    gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.instBuf);
-    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(5, 1);
-    gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(6, 1);
-    gl.bindVertexArray(null);
+    gl.bindVertexArray(m.vao); for (const a of [5, 6]) { gl.enableVertexAttribArray(a); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null); // 每棵樹的位置由 vegAt 指定
     let R = 0, H = 0; for (let k = 0; k < this.p.length; k += 3) { R = Math.max(R, Math.hypot(this.p[k], this.p[k + 2])); H = Math.max(H, this.p[k + 1]); }
     m.R = Math.max(R, H / 2) * 1.03; m.H = H;
     return m;
@@ -287,16 +287,16 @@ const SPECIES = {
 };
 const SP_ID = {};
 function buildVegMeshes() {
-  const L0 = { n: 1, s: 1, sides: 6 }, L1 = { n: 0.36, s: 1.5, sides: 4 };
+  const L0 = { n: 1, s: 1, sides: 6 }, L1 = { n: 0.36, s: 1.5, sides: 4 }, LS = { n: 0.22, s: 1.35, sides: 3 }, LC = { n: 0.36, s: 1.45, sides: 3 }; // LS：投影用。葉片疊 4～5 層影子就是實的，疊再多只是重複塗同一塊
   let seed = 100;
   for (const name in SPECIES) {
     SP_ID[name] = [];
     const nv = (name === 'shrub' || name === 'banana' || name === 'sisal') ? 2 : 3;
     for (let v = 0; v < nv; v++) {
       seed += 7;
-      const a = SPECIES[name](mulberry32(seed), L0).build(), b = SPECIES[name](mulberry32(seed), L1).build();
+      const a = SPECIES[name](mulberry32(seed), L0).build(), b = SPECIES[name](mulberry32(seed), L1).build(), c = SPECIES[name](mulberry32(seed), name === 'casuarina' ? LC : LS).build(); // 木麻黃枝葉本來就稀，影子不能再減
       SP_ID[name].push(VEG.sv.length);
-      VEG.sv.push({ name, lod0: a, lod1: b, R: a.R, layer: VEG.sv.length, n0: 0, n1: 0, d0: new Float32Array(256 * 8), d1: new Float32Array(1024 * 8), noBill: ['shrub', 'scrub', 'rock', 'sisal'].includes(name) });
+      VEG.sv.push({ name, lod0: a, lod1: b, lodS: c, R: a.R, layer: VEG.sv.length, n0: 0, n1: 0, d0: new Float32Array(256 * 8), d1: new Float32Array(1024 * 8), noBill: ['shrub', 'scrub', 'rock', 'sisal'].includes(name) });
     }
   }
   // 遠景貼片（impostor）烘焙
@@ -311,17 +311,17 @@ function buildVegMeshes() {
   const P = useProg(PROGS.veg_bake); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY);
   gl.uniform4f(P.u('uFade'), 1e8, 2e8, 0, 0); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0);
   gl.viewport(0, 0, S, S); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
-  const vp = M4.create(), d = REN.uboData, inst = new Float32Array([0, 0, 0, 1, 0, 0.5, 1, 0]);
+  const vp = M4.create(), d = REN.uboData, one = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, one); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 0, 1, 0, 0.5, 1, 0]), gl.STATIC_DRAW);
   for (let k = 0; k < n; k++) {
     const sv = VEG.sv[k], R = sv.R;
     gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, k);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     M4.ortho(vp, -R, R, 0, 2 * R, -2 * R, 2 * R);
     d.fill(0); d.set(vp, 0); gl.bindBuffer(gl.UNIFORM_BUFFER, REN.ubo); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, d);
-    gl.bindVertexArray(sv.lod0.vao); gl.bindBuffer(gl.ARRAY_BUFFER, sv.lod0.instBuf); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(sv.lod0.vao); vegAt(0);
     gl.drawElementsInstanced(gl.TRIANGLES, sv.lod0.count, gl.UNSIGNED_SHORT, 0, 1);
   }
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(rb);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(rb); gl.deleteBuffer(one);
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   VEG.impTex = tex;
   // billboard quad
@@ -475,7 +475,7 @@ function placeVegetation() {
       if (VEG.cover[key].tint) for (let a = data.length / 8 - 1; a > 0; a--) { const b = (R() * (a + 1)) | 0; for (let q = 0; q < 8; q++) { const t = data[a * 8 + q]; data[a * 8 + q] = data[b * 8 + q]; data[b * 8 + q] = t; } } ng += data.length / 8;
       const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
       // 重用網格的頂點緩衝
-      mesh.bufs.forEach((b, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); const loc = k; const sz = [3, 3, 3, 4][k]; gl.enableVertexAttribArray(loc); if (k === 3) gl.vertexAttribPointer(loc, 4, gl.UNSIGNED_BYTE, true, 0, 0); else gl.vertexAttribPointer(loc, sz, gl.FLOAT, false, 0, 0); });
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vb); bindLayout(mesh.I);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ib);
       const ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(5, 1);
@@ -494,21 +494,35 @@ function vegPush(sv, lod, x, y, z, sc, rot, tint, fade) {
   const o = n * 8; d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = sc; d[o + 4] = rot; d[o + 5] = tint; d[o + 6] = fade; d[o + 7] = 0;
   if (lod) sv.n1 = n + 1; else sv.n0 = n + 1;
 }
-function vegFlush(P, shadow) {
+const vegLod = (sv, lod, sh) => sh ? sv.lodS : lod ? sv.lod1 : sv.lod0;
+// 所有樹種的位置合成一份、一次上傳（分三十幾次傳，樹林裡每幀多花 2 毫秒）；六個緩衝區輪流用，不必等上一次的畫完
+const VI = { d: new Float32Array(16384), b: [], k: 0 };
+function vegUpload() {
+  let o = 0;
+  for (const sv of VEG.sv) for (let lod = 0; lod < 2; lod++) {
+    const n = (lod ? sv.n1 : sv.n0) * 8; if (!n) continue;
+    if (o + n > VI.d.length) { const d = new Float32Array((o + n) * 2); d.set(VI.d); VI.d = d; }
+    VI.d.set((lod ? sv.d1 : sv.d0).subarray(0, n), o); o += n;
+  }
+  const k = VI.k = (VI.k + 1) % 6; gl.bindBuffer(gl.ARRAY_BUFFER, VI.b[k] || (VI.b[k] = gl.createBuffer())); if (o) gl.bufferData(gl.ARRAY_BUFFER, VI.d.subarray(0, o), gl.DYNAMIC_DRAW);
+}
+// first：剛上傳完的第一趟，順便指定各樹種從哪裡讀；last：最後一趟，清掉清單
+function vegDraw(first, last, sh) {
+  let o = 0;
   for (const sv of VEG.sv) {
     for (let lod = 0; lod < 2; lod++) {
       const n = lod ? sv.n1 : sv.n0; if (!n) continue;
-      const m = lod ? sv.lod1 : sv.lod0, d = lod ? sv.d1 : sv.d0;
-      gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.instBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, d.subarray(0, n * 8), gl.DYNAMIC_DRAW);
+      const m = vegLod(sv, lod, sh); gl.bindVertexArray(m.vao); if (first) { vegAt(o); o += n * 32; }
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, 0, n);
       REN.stats.tris += m.count / 3 * n;
     }
-    sv.n0 = 0; sv.n1 = 0;
+    if (last) { sv.n0 = 0; sv.n1 = 0; }
   }
 }
-function drawVegMain(phase) {
-  if (phase !== 1) return;
+let vegBn = 0;
+function drawVegMain(phase) { if (phase) vegColor(); else vegDepth(); }
+// 樹葉前後重疊很多層：地形之前先只畫深度（便宜），被樹遮住的地面、後面的葉片就都不必計算光影
+function vegDepth() {
   const q = REN.q, pl = CAM.planes, cp = CAM.pos;
   const near2 = q.treeNear * q.treeNear, mid2 = q.treeMid * q.treeMid, far = q.treeFar, far2 = far * far;
   let bn = 0; const bd = VEG.billData;
@@ -532,12 +546,15 @@ function drawVegMain(phase) {
       }
     }
   }
-  gl.disable(gl.CULL_FACE);
-  const a2c = !!REN.msaa; if (a2c) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-  let P = useProg(PROGS.veg); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY);
-  gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0);
-  gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0);
-  vegFlush(P);
+  vegBn = bn; const P = vegStart(); vegUpload();
+  gl.uniform1f(P.u('uPre'), 1); gl.colorMask(false, false, false, false); vegDraw(true, false); gl.colorMask(true, true, true, true); gl.enable(gl.CULL_FACE);
+}
+function vegStart() { gl.disable(gl.CULL_FACE); const P = useProg(PROGS.veg); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY); gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0); return P; }
+// 第二趟：樹木只替最前面、真正看得到的那一片上色；接著是草叢、茶樹與遠景貼片
+function vegColor() {
+  const q = REN.q, pl = CAM.planes, cp = CAM.pos, bn = vegBn, bd = VEG.billData; let P = vegStart();
+  gl.uniform1f(P.u('uPre'), 0); gl.depthMask(false); gl.depthFunc(gl.EQUAL); vegDraw(false, true);
+  gl.uniform1f(P.u('uPre'), 2); gl.depthMask(true); gl.depthFunc(gl.LESS);
   // 地被
   const fades = { grass: [q.grass * 0.55, q.grass], grass2: [q.grass * 1.2, q.grass * 2], crop: [q.crop * 0.75, q.crop] };
   for (const key in VEG.cover) {
@@ -557,28 +574,28 @@ function drawVegMain(phase) {
     gl.bindVertexArray(VEG.bill.vao); gl.bindBuffer(gl.ARRAY_BUFFER, VEG.bill.instBuf); gl.bufferData(gl.ARRAY_BUFFER, bd.subarray(0, bn * 8), gl.DYNAMIC_DRAW);
     gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, bn);
   }
-  if (a2c) gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
   gl.enable(gl.CULL_FACE);
   VEG.stats.bill = bn;
 }
-function drawVegShadow(ci, C) {
-  const rad = C[3], lim = rad + (ci ? 60 : 85), lim2 = lim * lim;
+function drawVegShadow(ci, part, n) { // 樹種平均分給 n 份
+  const far = ci & 1;
   for (const ch of VEG.chunks) {
-    const dc = Math.hypot(ch.cx - C[0], ch.cz - C[2]); if (dc - ch.r > lim) continue;
+    if (!shadowSees(ci, ch.cx, ch.cy, ch.cz, ch.r)) continue;
     const t = ch.trees;
     for (let k = 0; k < t.length; k += 7) {
-      const dx = t[k] - C[0], dz = t[k + 2] - C[2]; if (dx * dx + dz * dz > lim2) continue;
-      const sv = VEG.sv[t[k + 6]]; if (ci && sv.noBill) continue;
+      if (t[k + 6] % n !== part) continue;
+      const sv = VEG.sv[t[k + 6]]; if (far && sv.noBill) continue;
+      const rr = sv.R * t[k + 3]; if (!shadowSees(ci, t[k], t[k + 1] + rr, t[k + 2], rr * 1.25)) continue;
       vegPush(sv, 1, t[k], t[k + 1], t[k + 2], t[k + 3], t[k + 4], t[k + 5], 1);
     }
   }
   gl.disable(gl.CULL_FACE);
   const P = useProg(PROGS.veg_sh); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0);
   gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0);
-  vegFlush(P, true);
-  if (!ci) { // 近層：茶樹列也投影
+  vegUpload(); vegDraw(true, true, true);
+  if (!far && part === 1 % n) { // 近層：茶樹列也投影
     gl.uniform4f(P.u('uFade'), 1e8, 2e8, 0, 0);
-    for (const ch of VEG.chunks) { const cv = ch.cover.tea; if (!cv) continue; const dc = Math.hypot(ch.cx - C[0], ch.cz - C[2]); if (dc - 110 > lim) continue; gl.bindVertexArray(cv.vao); gl.drawElementsInstanced(gl.TRIANGLES, cv.count, gl.UNSIGNED_SHORT, 0, cv.n); }
+    for (const ch of VEG.chunks) { const cv = ch.cover.tea; if (!cv || !shadowSees(ci, ch.cx, ch.cy, ch.cz, 110)) continue; gl.bindVertexArray(cv.vao); gl.drawElementsInstanced(gl.TRIANGLES, cv.count, gl.UNSIGNED_SHORT, 0, cv.n); }
   }
   gl.enable(gl.CULL_FACE);
 }
