@@ -103,7 +103,7 @@ async function boot() {
   try { const c = +localStorage.getItem('r139_car'); if (c >= 0 && c < CAR_MODELS.length) GAME.carModel = c; const st = localStorage.getItem('r139_steer'); if (st !== null && STEER[+st]) GAME.steerSens = +st; } catch (e) { }
   GAME.qPref = qk; setQuality(qk); setTimeOfDay('day'); resizeRender(canvas);
   setupUI(canvas, qk);
-  await loadRoute(rk);
+  await loadRoute(rk); setTimeout(FRIC.warm, 150);
   let last = performance.now(), lastState = '';
   function frame(t) {
     requestAnimationFrame(frame);
