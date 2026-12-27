@@ -509,7 +509,8 @@ function sendWheels(c, M, P) {
   const wr = wreckOf(c);
   for (let w = 0; w < 4; w++) {
     const front = w < 2, sx = (w & 1) ? -1 : 1;
-    M4.translate(_t1, sx * CARGEO.track * (M.sp.dsg.wid || 1), CARGEO.wr - (c.heave || 0) * 0.6, front ? M.zw : -M.zw); M4.mul(_wm, _cm, _t1);
+    const wx = sx * CARGEO.track * (M.sp.dsg.wid || 1), wz = front ? M.zw : -M.zw;
+    M4.translate(_t1, wx, CARGEO.wr - (c.heave || 0) * 0.6 - (c.bp || 0) * wz - (c.br || 0) * wx, wz); M4.mul(_wm, _cm, _t1); // 扣掉車身的俯仰、側傾，輪胎貼著路面
     { const st = c.sv === undefined ? c.steer : c.sv; if (front && st) M4.mul(_wm, _wm, M4.rotY(_t2, st)); }
     if (wr > 0.5 && w === 0) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.24 * wr)); // 全毀時左前輪外傾、右後輪內傾
     if (wr > 0.5 && w === 3) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.12 * wr));
@@ -531,7 +532,7 @@ function drawCarList(L, inside) {
       gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
       if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
       drawM(inside ? CARM.cabin : CARM.cabinD);
-      if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
+      if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -0.8 * Math.tanh(((c.sv === undefined ? c.steer : c.sv) || 0) * 3)) /* 轉到約 45 度為止：再多，手臂會抬到鏡頭前擋住路 */); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
     }
     gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0); gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
     sendWheels(c, M, P); const m = P.u('uMulti'); if (W.hub) { gl.uniform1i(m, 1); drawN(W.hub, 4); } gl.uniform1i(m, 5); drawN(W.spin, 4); gl.uniform1i(m, 0);

@@ -3,7 +3,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
 let WORLD_READY = false;
 const prog = async (p, s) => { $('barI').style.width = p + '%'; $('loadTxt').textContent = s; await tick(); await tick(); };
 async function loadRoute(key) {
-  WORLD_READY = false; document.body.classList.remove('ready', 'show-menu', 'hud-on', 'show-result', 'show-pause');
+  WORLD_READY = false; MUSIC.leave(key); document.body.classList.remove('ready', 'show-menu', 'hud-on', 'show-result', 'show-pause');
   GAME.cars = []; GAME.player = null; GAME.state = 'boot';
   await prog(22, '測繪路線'); freeWorld(); RES.on = true;
   applyRoute(key);
@@ -24,7 +24,7 @@ async function loadRoute(key) {
   try { localStorage.setItem('r139_route', key); } catch (e) { }
   await progsReady(); // 第一次載入時等著色器編完
   CS.init = false; REN.forceFar = true; WORLD_READY = true;
-  showMenu(); document.body.classList.add('ready');
+  MUSIC.load(key); showMenu(); document.body.classList.add('ready');
 }
 // ───────── 流暢度管理 ─────────
 // 目標每秒 60 張。每半秒看一次平均每張花的時間：
@@ -120,7 +120,7 @@ async function boot() {
   }
   requestAnimationFrame(frame);
   // 除錯介面（可傳送車子、改物理等）只在本機開發（localhost）或網址加 #debug 時開放，正式網站上不暴露
-  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.hash === '#debug') window.G = { PACE, HAZ, launch: launchCar, spinOil: startSpin, hit: registerHit, FX, PROPS, sim: (n, dt) => { for (let i = 0; i < n; i++) stepGame(dt || 1 / 60); }, GAME, REN, CAM, TR, VEG, INP, SKY, begin: beginRace, place: placeOnTrack, tod: setTimeOfDay, quality: k => { setQuality(k); }, NET, netHandle, loadRoute, route: () => ROUTE, groundY };
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.hash === '#debug') window.G = { PACE, AUDIO, MUSIC, HAZ, launch: launchCar, spinOil: startSpin, hit: registerHit, FX, PROPS, sim: (n, dt) => { for (let i = 0; i < n; i++) stepGame(dt || 1 / 60); }, GAME, REN, CAM, TR, VEG, INP, SKY, begin: beginRace, place: placeOnTrack, tod: setTimeOfDay, quality: k => { setQuality(k); }, NET, netHandle, loadRoute, route: () => ROUTE, groundY };
 }
 // 車款介紹卡：pinned＝展示間停妥後顯示（滑鼠移開不會消失）
 const CARD = { i: -1, pinned: false };
@@ -175,9 +175,12 @@ function setupUI(canvas, qk) {
   const rp = $('rpm'); for (let i = 0; i < 18; i++) rp.appendChild(document.createElement('i'));
   $('go').onclick = goPressed; $('bAgain').onclick = () => { if (GAME.online) showMenu(); else beginRace(); };
   $('mpJoin').onclick = () => netConnect(); try { $('mpName').value = localStorage.getItem('r139_name') || ''; } catch (e) { } $('bMenu1').onclick = showMenu; $('bMenu2').onclick = showMenu; $('bResume').onclick = togglePause;
+  seg('sMusic', v => MUSIC.set(v === '1')); MUSIC.setup(); $('bMus').onclick = $('bMus2').onclick = () => MUSIC.set(!MUSIC.on);
+  for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(ev, () => AUDIO.wake(true), { capture: true, passive: true });
+  $('h-top').addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); }); // 焦點不留在按鈕上，空白鍵（手煞車）、Enter 才不會又按到它
   $('bCam').onclick = cycleCam; $('bReset').onclick = resetCar; $('bPause').onclick = togglePause;
   window.addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; if (e.repeat) { if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault(); return; } INP.keys[e.code] = true;
-    if (e.code === 'KeyC') cycleCam(); else if (e.code === 'KeyR') resetCar(); else if (e.code === 'KeyP' || e.code === 'Escape') togglePause(); else if (e.code === 'KeyM') { GAME.muted = !GAME.muted; toast(GAME.muted ? '靜音' : '聲音開啟'); } else if (e.code === 'KeyH') { GAME.hud = !GAME.hud; }
+    if (e.code === 'KeyC') cycleCam(); else if (e.code === 'KeyR') resetCar(); else if (e.code === 'KeyP' || e.code === 'Escape') togglePause(); else if (e.code === 'KeyM') { GAME.muted = !GAME.muted; toast(GAME.muted ? '靜音' : '聲音開啟'); } else if (e.code === 'KeyN') MUSIC.set(!MUSIC.on); else if (e.code === 'KeyH') { GAME.hud = !GAME.hud; }
     else if (e.code === 'Enter' && document.body.classList.contains('show-menu')) goPressed();
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault(); });
   window.addEventListener('keyup', e => { INP.keys[e.code] = false; });
@@ -206,7 +209,7 @@ function setupUI(canvas, qk) {
   document.addEventListener('dblclick', e => e.preventDefault());
   // 萬一已經被放大（例如輸入欄位聚焦），縮放比例不是 1 時自動復原
   if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { if (window.visualViewport.scale > 1.01) { const m = document.querySelector('meta[name=viewport]'); if (m) { m.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'); window.scrollTo(0, 0); } } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && GAME.state === 'racing' && !GAME.paused && GAME.mode !== 'cruise') togglePause(); else if (!document.hidden && REN.touch && (GAME.state === 'racing' || GAME.state === 'count')) keepAwake(true); }); // 切回來時重新要求螢幕不休眠（切走時系統會自動放開）
+  document.addEventListener('visibilitychange', () => { if (document.hidden) AUDIO.sleep(); else AUDIO.wake(); if (document.hidden && GAME.state === 'racing' && !GAME.paused && GAME.mode !== 'cruise') togglePause(); else if (!document.hidden && REN.touch && (GAME.state === 'racing' || GAME.state === 'count')) keepAwake(true); }); // 切回來時重新要求螢幕不休眠（切走時系統會自動放開）
   // 全螢幕：Android／iPad 用全螢幕 API（並嘗試鎖橫向）；iPhone 的 Safari 沒有這個功能，改顯示「加入主畫面」說明
   { const de = document.documentElement, rf = de.requestFullscreen || de.webkitRequestFullscreen, bf = $('bFull'), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     if (rf) { bf.hidden = false; bf.onclick = async () => { try { if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else { await rf.call(de); try { await screen.orientation.lock('landscape'); } catch (e) { } } } catch (e) { } }; }

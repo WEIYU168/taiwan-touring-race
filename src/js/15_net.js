@@ -69,8 +69,8 @@ function netHandle(m) {
     netStatus('房主已出發，載入路線中…' + (NET.bots ? '（' + NET.bots + ' 台電腦車補位）' : ''));
     (async () => { if (!ROUTE || ROUTE.key !== m.route) await loadRoute(m.route); GAME.tod = m.tod; setTimeOfDay(m.tod); setSeg('sTod', m.tod); REN.forceFar = true; setSeg('sMode', 'online'); GAME.selMode = 'online'; document.body.classList.add('mp'); netRender(); netSend({ t: 'ready' }); })().catch(e => netStatus('路線載入失敗：' + e.message));
   } else if (m.t === 'go') {
-    NET.fins = {}; if (AUDIO.ctx && AUDIO.ctx.state === 'suspended') AUDIO.ctx.resume();
-    document.body.classList.remove('show-menu', 'show-result', 'show-pause'); GAME.paused = false; CS.init = false; startSession('online');
+    NET.fins = {};
+    document.body.classList.remove('show-menu', 'show-result', 'show-pause'); GAME.paused = false; AUDIO.wake(); CS.init = false; startSession('online'); MUSIC.begin();
   } else if (m.t === 's') {
     const c = GAME.cars.find(c => c.netId === m.id); if (!c || !c.remote) return;
     netApply(c, m);
@@ -123,7 +123,7 @@ function stepRemote(c, dt) {
   const t = trackAt(c.s, _rt);
   c.x = t.x + t.nx * c.d; c.z = t.z + t.nz * c.d;
   c.yaw += angDiff(t.th + (c.nrel || 0), c.yaw) * Math.min(1, dt * 10);
-  c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.latG = c.v * c.v * t.k; c.offroad = false; { const ra = Math.abs(angDiff(c.yaw, t.th)); c.slip = ra < 0.9 ? smooth(0.08, 0.26, ra) * smooth(9, 15, c.v) : 0; } // 其他玩家甩尾時也看得到輪胎煙與胎痕
+  c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.latG = c.v * c.v * t.k; c.offroad = false; { const ra = Math.abs(angDiff(c.yaw, t.th)); c.slip = ra < 0.9 ? smooth(0.08, 0.26, ra) * smooth(9, 15, c.v) : 0; c.puff = ra < 0.9 ? smooth(0.28, 0.5, ra) : 0; } // 其他玩家甩尾時也看得到輪胎煙與胎痕
   c.gear = c.v < 18 ? 1 : c.v < 28 ? 2 : c.v < 38 ? 3 : c.v < 48 ? 4 : c.v < 58 ? 5 : 6;
   settleCar(c, dt, t);
   if (c.nro) { c.roll = c.nro; c.y += c.nay; }

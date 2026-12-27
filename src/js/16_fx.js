@@ -42,17 +42,18 @@ function fxSpawn(x, y, z, vx, vy, vz, life, s0, s1, dark) {
 }
 const _fxo = [0, 0, 0];
 function fxEmitCar(c, dt) {
-  // 後輪打滑：柏油上冒白色輪胎煙，草地上揚起塵土
-  const sl = c.air ? 0 : (c.slip || 0) - 0.28;
-  if (sl > 0 && Math.abs(c.v || 0) > 5 && c.lod !== 0) {
-    c.dsAcc = Math.min(4, (c.dsAcc || 0) + (c === GAME.player ? 62 : 30) * Math.min(0.72, sl) * dt * (REN.q === QUALITY.min ? 0.4 : REN.q === QUALITY.low ? 0.7 : 1));
+  // 後輪打滑：柏油上冒白色輪胎煙，草地上揚起塵土。煞車甩尾時更濃、更大團；重踩煞車時四個輪子都會冒一陣
+  const me = c === GAME.player, sl = c.air ? 0 : (c.slip || 0) - 0.28, big = c.puff = me ? Math.min(1, (c.bd || 0) * 1.3) * (c.dw || 0) : c.puff || 0, lock = c.air || !me ? 0 : Math.max(0, (c.lock || 0) - 0.3);
+  if ((sl > 0 || lock > 0) && Math.abs(c.v || 0) > 5 && c.lod !== 0) {
+    const q = REN.q === QUALITY.min ? 0.4 : REN.q === QUALITY.low ? 0.7 : 1, back = Math.max(0, Math.min(0.72, sl)) * (me ? 62 : 30) * (1 + 0.8 * big), all = lock * 70;
+    c.dsAcc = Math.min(5, (c.dsAcc || 0) + (back + all) * dt * q);
     if (c.dsAcc >= 1) {
       carMatrix(c, _cm); const M = CARM.models[c.model || 0];
       while (c.dsAcc >= 1) {
-        c.dsAcc -= 1; const sx = Math.random() < 0.5 ? -1 : 1, q = 0.28 + Math.random() * 0.2;
-        M4.tp(_cm, sx * 0.82, 0.14, -M.zw - 0.12, _fxo);
-        const ox = Math.cos(c.yaw) * sx, oz = -Math.sin(c.yaw) * sx, w = 0.5 + Math.random() * 0.8;
-        fxSpawn(_fxo[0], _fxo[1], _fxo[2], c.vx * q + ox * w + (Math.random() - 0.5) * 0.7, 0.35 + Math.random() * 0.55, c.vz * q + oz * w + (Math.random() - 0.5) * 0.7, 0.85 + Math.random() * 0.75, 0.2, 1.35 + Math.random() * 0.9, c.offroad ? -1 : 2);
+        c.dsAcc -= 1; const sx = Math.random() < 0.5 ? -1 : 1, front = Math.random() * (back + all) < all * 0.6, h = 0.28 + Math.random() * 0.2 + 0.14 * big;
+        M4.tp(_cm, sx * 0.82, 0.14, front ? M.zw - 0.1 : -M.zw - 0.12, _fxo);
+        const ox = Math.cos(c.yaw) * sx, oz = -Math.sin(c.yaw) * sx, w = 0.5 + Math.random() * (0.8 + 0.7 * big), g = front ? 0.7 : 1 + 0.4 * big;
+        fxSpawn(_fxo[0], _fxo[1], _fxo[2], c.vx * h + ox * w + (Math.random() - 0.5) * 0.7, 0.35 + Math.random() * (0.55 + 0.35 * big), c.vz * h + oz * w + (Math.random() - 0.5) * 0.7, (0.85 + Math.random() * 0.75) * (1 + 0.3 * big), 0.2 + 0.08 * big, (1.35 + Math.random() * 0.9) * g, c.offroad ? -1 : 2 + (front ? 0 : big));
       }
     }
   }
@@ -93,7 +94,7 @@ function drawFX() {
     const o = i * 13, q = i * 9, a = p[o + 6]; d[q + 8] = p[o + 12];
     d[q] = p[o]; d[q + 1] = p[o + 1]; d[q + 2] = p[o + 2]; d[q + 3] = lerp(p[o + 8], p[o + 9], 1 - (1 - a) * (1 - a));
     d[q + 4] = a; d[q + 5] = p[o + 10]; d[q + 6] = p[o + 11];
-    d[q + 7] = Math.min(1, a * 10) * Math.pow(1 - a, 1.4) * (p[o + 10] < -1.5 ? 1 : p[o + 10] > 1.5 ? 0.3 : p[o + 10] < 0 ? 0.55 : 0.25 + 0.4 * p[o + 10]);
+    d[q + 7] = Math.min(1, a * 10) * Math.pow(1 - a, 1.4) * (p[o + 10] < -1.5 ? 1 : p[o + 10] > 1.5 ? 0.3 + 0.16 * (p[o + 10] - 2) : p[o + 10] < 0 ? 0.55 : 0.25 + 0.4 * p[o + 10]);
   }
   gl.disable(gl.CULL_FACE);
   gl.bindVertexArray(FX.vao.vao); gl.bindBuffer(gl.ARRAY_BUFFER, FX.vao.instBuf); gl.bufferData(gl.ARRAY_BUFFER, d.subarray(0, FX.n * 9), gl.DYNAMIC_DRAW);
@@ -103,7 +104,7 @@ function drawFX() {
 function fxClear() { FX.n = 0; skidClear(); }
 
 // ── 胎痕：後輪打滑時留在路面上的黑色胎印。環狀緩衝，滿了就從最舊的開始覆蓋，約半分鐘淡掉
-const SKID = { max: 3000, w: 0, n: 0, t: 0, d: new Float32Array(24), vao: null };
+const SKID = { max: 5000, w: 0, n: 0, t: 0, d: new Float32Array(24), vao: null };
 const SKID_VS = GLSL_HEAD + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aA; out vec3 vA; out vec3 vW;
 void main(){ vA = aA; vW = aPos; gl_Position = uViewProj * vec4(aPos, 1.); }`;
@@ -124,14 +125,15 @@ function initSkid() {
 }
 function skidClear() { SKID.w = SKID.n = 0; for (const c of GAME.cars) c.sk = null; }
 function skidStep(c) {
-  // 自己的車滑一點就留痕；其他車要滑得夠多、而且在鏡頭附近才留（省下緩衝，也不會把整條路畫滿）
-  const me = c === GAME.player, far = !me && Math.hypot(c.x - CAM.pos[0], c.z - CAM.pos[2]) > 130;
-  const a = c.air || c.offroad || far || Math.abs(c.v || 0) < 4 ? 0 : clamp(((c.slip || 0) - (me ? 0.24 : 0.46)) * 1.7, 0, 1), seg = me ? 0.3 : 1.4;
-  if (a <= 0 && !c.sk) return;
-  if (!c.sk) c.sk = [null, null];
-  const M = CARM.models[c.model || 0], cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), sp = Math.hypot(c.vx, c.vz) || 1, px = c.vz / sp * 0.105, pz = -c.vx / sp * 0.105; let live = false;
-  for (let w = 0; w < 2; w++) {
-    const sx = (w ? -0.8 : 0.8) * (M.sp.dsg.wid || 1), x = c.x + cy * sx - sy * M.zw, z = c.z - sy * sx - cy * M.zw, L = c.sk[w];
+  // 自己的車滑一點就留痕，重踩煞車時四個輪子都有；其他車要滑得夠多、而且在鏡頭附近才留（省下緩衝，也不會把整條路畫滿）
+  const me = c === GAME.player, far = !me && Math.hypot(c.x - CAM.pos[0], c.z - CAM.pos[2]) > 130, off = c.air || c.offroad || far || Math.abs(c.v || 0) < (me ? 2.5 : 4);
+  const ar = off ? 0 : clamp(((c.slip || 0) - (me ? 0.24 : 0.46)) * 1.7, 0, 1), al = off || !me ? 0 : clamp(((c.lock || 0) - 0.12) * 1.3, 0, 0.75), seg = me ? 0.3 : 1.4;
+  if (ar <= 0 && al <= 0 && !c.sk) return;
+  if (!c.sk) c.sk = [null, null, null, null];
+  const M = CARM.models[c.model || 0], cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), sp = Math.hypot(c.vx, c.vz) || 1, hw = 0.105 + 0.06 * Math.min(1, Math.abs(c.vx * cy - c.vz * sy) / sp * 2), px = c.vz / sp * hw, pz = -c.vx / sp * hw; let live = false;
+  for (let w = 0; w < 4; w++) {
+    const front = w > 1, a = front ? al : Math.max(ar, al); if (a <= 0 && !c.sk[w]) continue;
+    const sx = (w & 1 ? -0.8 : 0.8) * (M.sp.dsg.wid || 1), sz = front ? M.zw : -M.zw, x = c.x + cy * sx + sy * sz, z = c.z - sy * sx + cy * sz, L = c.sk[w];
     if (L) { const dx = x - L.x, dz = z - L.z, l2 = dx * dx + dz * dz; if (l2 > 9) { c.sk[w] = null; continue; } if (l2 < seg) { live = true; continue; } }
     else if (a <= 0) continue;
     const y = groundY(x, z) + 0.012, N = { x, y, z, px, pz, a: L ? a : 0 };

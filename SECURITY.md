@@ -12,7 +12,7 @@
 | 佔位／癱瘓 | 線上總人數上限 96；同一個 IP 同時最多 24 人（含預約）；每個 IP 的請求頻率限制（超過回 429） |
 | 惡意資料 | 伺服器轉送前把所有數值轉成有限數字並夾在合理範圍（NaN／null／1e308 不會傳給別人）；玩家端收到後再檢查一次 |
 | 名稱 | 去掉控制字元、零寬字元、文字方向反轉字元，最長 8 字；畫面一律用 `textContent` 顯示，沒有 XSS 路徑 |
-| 瀏覽器端 | 內容安全政策（CSP）：只執行本頁那一段內嵌腳本（sha256 雜湊）、連線只准回本站；`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer`、HSTS |
+| 瀏覽器端 | 內容安全政策（CSP）：只執行本頁那一段內嵌腳本（sha256 雜湊）、連線只准回本站；背景執行緒只准用 `blob:`（背景音樂的合成程式就是頁面裡同一段，不載入外部腳本，也沒有網路用途）；`X-Frame-Options: DENY`、`nosniff`、`Referrer-Policy: no-referrer`、HSTS |
 | 除錯介面 | `window.G`（可傳送車子、改物理）只在 localhost 或網址加 `#debug` 時才存在 |
 | 本機伺服器 | 修正網址格式錯誤會讓 `server.js` 當機的問題、路徑穿越檢查改用 `path.resolve` 加分隔符；只回應 GET／HEAD；不提供 `.` 或 `_` 開頭的檔案 |
 | 儲存庫 | 歷史紀錄已掃描：沒有金鑰、密碼或個資；提交作者為 GitHub noreply 信箱；`.gitignore` 排除 `.env`、`.dev.vars`、`*.pem` 等 |

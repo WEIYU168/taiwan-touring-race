@@ -14,6 +14,7 @@ const hash = 'sha256-' + crypto.createHash('sha256').update(m[1], 'utf8').digest
 const CSP = [
   "default-src 'none'", `script-src '${hash}'`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", "font-src https://fonts.gstatic.com",   // 頁面用 Google Fonts；內嵌 style／style 屬性需要 unsafe-inline
+  "worker-src blob:",                                                                                        // 背景音樂在背景執行緒合成，程式就是頁面裡同一段（blob:），不載入任何外部腳本
   "img-src 'self' data: blob:", "connect-src 'self' ws: wss:", "media-src 'self' blob: data:",              // 連線只准回本站（API + WebSocket）
   "base-uri 'none'", "form-action 'none'", "object-src 'none'"
 ].join('; ');

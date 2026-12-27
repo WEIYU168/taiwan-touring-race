@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-mPKwThuDZ8x+A5+cytIf0dI4qsEtAh5yan9+OtRIvPU='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' ws: wss:; media-src 'self' blob: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ED71DZzh24BrXjdVxYi6kyJh8F4lKGNslak/P+WcJSc='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; worker-src blob:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; media-src 'self' blob: data:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#101214">
 <meta name="mobile-web-app-capable" content="yes">
@@ -115,6 +115,7 @@ body.show-result #result,body.show-pause #pause{display:grid}
 body.touch.hud-on .tc{display:flex}
 #tcR{right:max(14px,env(safe-area-inset-right));bottom:118px}
 .tc button{width:min(21vw,92px);height:min(21vw,92px);border-radius:18px;background:rgba(10,14,12,.5);border:2px solid rgba(255,255,255,.6);font-size:24px;font-weight:900;touch-action:none}
+@media (min-width:761px) and (min-height:461px){#tcR{bottom:158px}} /* 平板：煞車鈕不要蓋住右下角的車況 */
 #tG{height:min(30vw,132px);background:rgba(11,107,58,.55)}
 #tB{background:rgba(214,34,31,.45)}
 body.autothr #tG{display:none}
@@ -189,6 +190,7 @@ body:not(.showroom) #ccBack{display:none}
 #h-top{right:140px;top:12px;pointer-events:auto;gap:6px}
 body.hud-on #h-top{display:flex}
 #h-top button{width:38px;height:38px;border-radius:6px;background:rgba(10,14,12,.6);border:1.5px solid rgba(255,255,255,.4);font-size:13px;font-weight:900}
+#bMus[aria-pressed=false],#bMus2[aria-pressed=false]{opacity:.62;text-decoration:line-through}
 @media (max-width:760px),(max-height:460px){ #remain{font-size:19px} #remainL{margin-top:4px;font-size:10px} #dmg span{display:none} #dmgBar i{width:6px;height:9px} #h-dash{bottom:auto;top:64px;right:12px} #spd{font-size:52px!important} #rpm i{width:6px;height:11px} #gear{width:32px;height:38px;font-size:28px} #h-mini{display:none!important} #h-top{right:10px;top:auto;bottom:calc(100% - 56px)} #h-sign{top:8px} #h-sign .k{font-size:18px} }
 @media (max-width:640px) and (orientation:portrait){ #h-dash{top:112px} } /* 手機直式：「視角／復位／暫停」在 top:64px，車況與時速往下挪，不要重疊 */
 @media (max-width:640px){ #h-sign .k,#secSub{display:none} #spd{font-size:60px} #h-pos #pos{font-size:44px} #h-pos #time{font-size:22px} h1{font-size:26px} #h-mini{display:none!important} #h-top{right:10px;top:64px} }
@@ -201,7 +203,7 @@ body.hud-on #h-top{display:flex}
 <div class="hud" id="h-pos"><span id="pos">1</span><span id="posN">/ 8</span><span id="time">00:00.00</span><span id="remainL">剩餘路程</span><span id="remain">—</span></div>
 <div class="hud" id="h-sign"><span class="shield">139</span><div><div id="secName"></div><div id="secSub"></div></div><div class="k"><span id="kpost">0.0K</span><span id="alt"></span></div></div>
 <div class="hud" id="h-mini"><canvas id="mini" width="120" height="250"></canvas></div>
-<div class="hud" id="h-top"><button id="bCam" aria-label="切換視角">視角</button><button id="bReset" aria-label="回到路面">復位</button><button id="bPause" aria-label="暫停">暫停</button></div>
+<div class="hud" id="h-top"><button id="bCam" aria-label="切換視角">視角</button><button id="bReset" aria-label="回到路面">復位</button><button id="bMus" aria-label="背景音樂開關" aria-pressed="true">音樂</button><button id="bPause" aria-label="暫停">暫停</button></div>
 <div class="hud" id="h-dash"><div id="dmg"><span>車況</span><b id="dmgN">0／15</b><div id="dmgBar"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div><div id="rpm"></div><span id="gear">1</span><span id="spd">0</span><span class="u">KM/H</span></div>
 <div class="hud" id="h-prog"><div id="prog"></div></div>
 <div id="lights"><i></i><i></i><i></i></div>
@@ -225,6 +227,7 @@ body.hud-on #h-top{display:flex}
   <div class="grp"><span>時段</span><div class="seg" id="sTod">
     <button data-v="dawn" aria-pressed="false">晨曦<small>中央山脈日出</small></button><button data-v="day" aria-pressed="true">晴日<small>稜線晴空</small></button><button data-v="dusk" aria-pressed="false">夕照<small>平原落日</small></button></div></div>
   <div class="grp"><span>對手強度</span><div class="seg" id="sDiff"><button data-v="0" aria-pressed="false">輕鬆</button><button data-v="1" aria-pressed="true">標準</button><button data-v="2" aria-pressed="false">職業</button></div></div>
+  <div class="grp"><span>背景音樂（比賽中按「音樂」或 N 也能切換）</span><div class="seg" id="sMusic"><button data-v="1" aria-pressed="true">開<small>每條路線一首專屬配樂</small></button><button data-v="0" aria-pressed="false">關<small>只留引擎、煞車與輪胎聲</small></button></div></div>
   <div class="grp"><span>方向盤</span><div class="seg" id="sSteer"><button data-v="0" aria-pressed="false">靈敏<small>反應快、轉角大</small></button><button data-v="1" aria-pressed="true">中等<small>預設</small></button><button data-v="2" aria-pressed="false">穩重<small>修正細膩、不易過度</small></button></div></div>
   <div class="grp"><span>操控</span><div class="seg" id="sAid"><button data-v="1" aria-pressed="true">輔助<small>穩定控制・煞車提示</small></button><button data-v="0" aria-pressed="false">擬真<small>車尾較活潑</small></button></div><div class="seg" id="sAuto"><button data-v="0" aria-pressed="true">手動油門</button><button data-v="1" aria-pressed="false">自動油門<small>只需轉向與煞車</small></button></div></div>
   <div class="grp"><span>畫質（卡頓時會自動調降）</span><div class="seg" id="sQ"><button data-v="min" aria-pressed="false">省電</button><button data-v="low" aria-pressed="false">流暢</button><button data-v="med" aria-pressed="true">標準</button><button data-v="high" aria-pressed="false">精緻</button></div></div>
@@ -232,14 +235,14 @@ body.hud-on #h-top{display:flex}
   <div class="grp"><span>車色</span><div class="sw" id="sLiv"></div></div>
   <div class="fsbox"><button id="bFull" hidden>全螢幕（手機、平板建議）</button><p id="fsTip" hidden>iPhone：點 Safari 的「分享」→「加入主畫面」，從主畫面開啟就是全螢幕。</p></div>
   <button id="go">出　發</button>
-  <p class="keys"><b>W</b><b>↑</b>油門　<b>S</b><b>↓</b>煞車／倒車　<b>A</b><b>D</b><b>←</b><b>→</b>轉向　<b>空白</b>手煞車<br>撞到第 14 次動力下降、第 15 次拋錨；吃到粉紅愛心可歸零<br><b>C</b>視角　<b>R</b>復位　<b>P</b>暫停　<b>M</b>靜音　<b>H</b>隱藏介面　拖曳畫面＝環景<br>手機／平板：左半邊左右滑動轉向，右側踏板煞車與油門</p>
+  <p class="keys"><b>W</b><b>↑</b>油門　<b>S</b><b>↓</b>煞車／倒車　<b>A</b><b>D</b><b>←</b><b>→</b>轉向　<b>空白</b>手煞車<br>撞到第 14 次動力下降、第 15 次拋錨；吃到粉紅愛心可歸零<br><b>C</b>視角　<b>R</b>復位　<b>P</b>暫停　<b>M</b>靜音　<b>N</b>音樂　<b>H</b>隱藏介面　拖曳畫面＝環景<br>手機／平板：左半邊左右滑動轉向，右側踏板煞車與油門</p>
   <ol class="route" id="route"></ol>
   <p class="note" id="rNote"></p>
   <p class="note">地圖資料 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>（ODbL）；高程 Terrain Tiles（Mapzen；SRTM、GMTED2010：U.S. Geological Survey，ETOPO1：U.S. NOAA）。</p>
 </div></div>
 
 <div class="card" id="result"><div class="in"><h2 id="resPos">完賽</h2><div id="resTime">00:00.00</div><p id="resBest"></p><p id="resAvg"></p><p id="resList"></p><div class="row"><button id="bMenu1">回選單</button><button class="pri" id="bAgain">再跑一次</button></div></div></div>
-<div class="card" id="pause"><div class="in"><h2>暫停</h2><p>拖曳畫面可環視四周</p><div class="row"><button id="bMenu2">回選單</button><button class="pri" id="bResume">繼續</button></div></div></div>
+<div class="card" id="pause"><div class="in"><h2>暫停</h2><p>拖曳畫面可環視四周</p><button id="bMus2" aria-pressed="true">背景音樂：開</button><div class="row"><button id="bMenu2">回選單</button><button class="pri" id="bResume">繼續</button></div></div></div>
 
 <aside id="carCard" aria-live="polite" hidden>
   <button id="ccX" aria-label="返回選單">×</button>
@@ -4732,7 +4735,8 @@ function sendWheels(c, M, P) {
   const wr = wreckOf(c);
   for (let w = 0; w < 4; w++) {
     const front = w < 2, sx = (w & 1) ? -1 : 1;
-    M4.translate(_t1, sx * CARGEO.track * (M.sp.dsg.wid || 1), CARGEO.wr - (c.heave || 0) * 0.6, front ? M.zw : -M.zw); M4.mul(_wm, _cm, _t1);
+    const wx = sx * CARGEO.track * (M.sp.dsg.wid || 1), wz = front ? M.zw : -M.zw;
+    M4.translate(_t1, wx, CARGEO.wr - (c.heave || 0) * 0.6 - (c.bp || 0) * wz - (c.br || 0) * wx, wz); M4.mul(_wm, _cm, _t1); // 扣掉車身的俯仰、側傾，輪胎貼著路面
     { const st = c.sv === undefined ? c.steer : c.sv; if (front && st) M4.mul(_wm, _wm, M4.rotY(_t2, st)); }
     if (wr > 0.5 && w === 0) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.24 * wr)); // 全毀時左前輪外傾、右後輪內傾
     if (wr > 0.5 && w === 3) M4.mul(_wm, _wm, M4.rotZ(_t2, 0.12 * wr));
@@ -4754,7 +4758,7 @@ function drawCarList(L, inside) {
       gl.uniform4f(P.u('uDmg'), 0, 0, 0, 0); if (inside) gl.uniform4f(P.u('uP'), 2, 1, sat((c.rpm - 1000) / 6400) * 0.999 + 2 * (c.gear || 1), Math.abs(c.v || 0) * 3.6); else gl.uniform4f(P.u('uP'), 2, 1, 0, 0);
       if (!inside) { M4.translate(_t1, 0, 0.26 * (1 - M.cab), 0); _t1[5] = M.cab; M4.mul(_t1, _cm, _t1); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); }
       drawM(inside ? CARM.cabin : CARM.cabinD);
-      if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -((c.sv === undefined ? c.steer : c.sv) || 0) * 2.4)); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
+      if (inside) { M4.mul(_t1, _cm, M4.translate(_t2, 0.36, 0.888, 0.372)); M4.mul(_t1, _t1, M4.rotX(_t2, -0.35)); M4.mul(_t1, _t1, M4.rotZ(_t2, -0.8 * Math.tanh(((c.sv === undefined ? c.steer : c.sv) || 0) * 3)) /* 轉到約 45 度為止：再多，手臂會抬到鏡頭前擋住路 */); gl.uniformMatrix4fv(P.u('uModel'), false, _t1); drawM(CARM.steer); return; }
     }
     gl.uniform4f(P.u('uDmg'), 0, (c.dmg || 0) / DMG_MAX, 0, 0); gl.uniform4f(P.u('uP'), 1, 0, c.brakeLight || 0, c.v || 0);
     sendWheels(c, M, P); const m = P.u('uMulti'); if (W.hub) { gl.uniform1i(m, 1); drawN(W.hub, 4); } gl.uniform1i(m, 5); drawN(W.spin, 4); gl.uniform1i(m, 0);
@@ -5148,7 +5152,7 @@ function buildCarCabin(driver) {
 }
 
 // ==== 13_game.js ====
-// ───────────────────────── 賽事：物理、對手、鏡頭、HUD、音效 ─────────────────────────
+// ───────────────────────── 賽事：物理、對手、鏡頭、HUD ─────────────────────────
 const GAME = { state: 'boot', mode: 'race', diff: 1, tod: 'day', livery: 0, cars: [], player: null, time: 0, count: 0, camMode: 0, camYaw: 0, camPitch: 0, camDist: 1, drag: false, best: null, hud: true, paused: false, canopy: 0, muted: false };
 const SCRAPE_SEC = 2; // 側邊擦撞（貼護欄、並排磨擦）持續這麼多秒才算一次撞擊
 const INP = { steer: 0, thr: 0, brk: 0, hb: 0, keys: {}, touch: { l: 0, r: 0, g: 0, b: 0 }, digital: true };
@@ -5216,10 +5220,11 @@ const _pp = {}, _pt = {}, _dkt = {};
 // 側滑角由臨界阻尼彈簧帶動，入彎滑出、彎中維持、出彎收正、左右連續彎換邊，都是一條平滑曲線，不會突然甩出或彈回。
 //   c.drift 甩尾強度 0–1（進入快、退出慢）  c.dd 方向（1 左彎、−1 右彎）  c.dg 目標側滑角（弧度，左彎為負）
 //   c.dgv 側滑角變化率  c.dw 甩尾控制接手的比例 0–1（0 時完全是輪胎物理）
-const DRIFT = { spring: 5.2, hold: 3.8, yaw: 11, path: 1.2, keep: 0.38 };
+//   c.bd 煞車甩尾 0–1：彎前或彎中「踩煞車＋打方向」，車尾立刻大幅甩出；放開煞車後慢慢收，可以帶著角度補油滑完整個彎
+const DRIFT = { spring: 5.2, hold: 3.8, yaw: 11, path: 1.2, keep: 0.38, brake: 0.25, kick: 8.5, guide: 0.75 };
 // 前方約 20 m 內、與 dir 同方向的彎度（1／半徑）；直線上打方向盤閃車不會觸發甩尾
-function cornerAhead(s, dir) { let k = 0; for (let a = 0; a <= 20; a += 10) k = Math.max(k, trackAt(s + a, _dkt).k * dir); return k; }
-function driftReset(c) { c.drift = 0; c.dw = 0; c.dg = 0; c.dgv = 0; c.dd = 0; c.dl = 0; c.ds = 0; c.sv = undefined; }
+function cornerAhead(s, dir, far = 20) { let k = 0; for (let a = 0; a <= far; a += 10) k = Math.max(k, trackAt(s + a, _dkt).k * dir); return k; }
+function driftReset(c) { c.drift = 0; c.bd = 0; c.dh = 0; c.dw = 0; c.dg = 0; c.dgv = 0; c.dd = 0; c.dl = 0; c.ds = 0; c.sv = undefined; }
 function driftStep(c, dt, ok, sp, beta, sr, thr, brk, hb, stab) {
   const as = Math.abs(sr), nd = as > 0.08 ? Math.sign(sr) : 0, on = c.drift > 0.2;
   const kn = nd ? cornerAhead(c.s, nd) : 0, hand = ok && hb > 0.5 ? smooth(7, 12, sp) * smooth(0.1, 0.35, as) : 0;
@@ -5228,16 +5233,22 @@ function driftStep(c, dt, ok, sp, beta, sr, thr, brk, hb, stab) {
   const same = nd === c.dd, kt = same ? kn : nd ? 0 : cornerAhead(c.s, c.dd || 1), along = same ? as : 0;
   c.ds = (c.ds || 0) + (along - (c.ds || 0)) * Math.min(1, dt * (along > (c.ds || 0) ? 9 : nd ? 7 : 2.4));
   // 彎度夠、車速夠、方向盤打得夠多才甩；已經在甩的時候門檻放低，彎中小幅修方向不會中斷
-  const corner = ok ? smooth(0.0042, 0.0105, kt) * smooth(on ? 9 : 12, on ? 14 : 19, sp) * smooth(on ? 0.14 : 0.34, on ? 0.42 : 0.7, c.ds) * (1 - 0.6 * smooth(0.35, 0.95, brk)) : 0;
-  const want = Math.max(corner, hand);
-  c.drift = (c.drift || 0) + clamp(want - (c.drift || 0), -(ok ? 1.5 : 3) * dt, 3.4 * dt);
+  const corner = ok ? smooth(0.0042, 0.0105, kt) * smooth(on ? 9 : 12, on ? 14 : 19, sp) * smooth(on ? 0.14 : 0.34, on ? 0.42 : 0.7, c.ds) : 0;
+  // 煞車甩尾：看的是玩家打方向的「意圖」（不等前輪轉到位），也看得比較遠，入彎前就能先把車尾甩出來
+  const kb = brk > 0.2 && ok ? (same ? Math.max(kt, cornerAhead(c.s, nd, 30)) : kt) : 0;
+  const bd = kb ? smooth(0.2, 0.7, brk) * smooth(0.0028, 0.008, kb) * smooth(on ? 7 : 10, on ? 11 : 15, sp) * smooth(0.1, 0.4, Math.max(c.ds, same || !nd ? Math.abs(INP.steer) : 0)) : 0;
+  // 已經煞車甩出去、彎還沒過完：這時回打方向是在「控角度」（真的甩尾也是這樣），車身收一點但路線照樣順著彎走，不會整個衝向彎外
+  const kd = (c.bd || 0) > 0.05 ? cornerAhead(c.s, c.dd || 1) : 0, inB = ok && kd > 0.0035; c.dh = inB ? (nd && !same ? 0.65 : 1) : 0;
+  c.bd = (c.bd || 0) + clamp(bd - (c.bd || 0), -(!inB ? 1.6 : same ? 0.45 : nd ? 1 : 0.7) * dt, 5 * dt);
+  const want = Math.max(corner, hand, bd, inB ? Math.min(1, c.bd * 2) * c.dh : 0);
+  c.drift = (c.drift || 0) + clamp(want - (c.drift || 0), -(ok ? 1.5 : 3) * dt, (3.4 + 3 * bd) * dt);
   // 接手與交還：真的開始甩才接手；側滑角收到接近 0 才交還給輪胎物理（中途離開柏油也是慢慢收，不會突然彈回）
   // 不是在甩尾、車尾卻滑出去（直線上油門太重、擦到護欄）也由這裡接手，目標角是 0，平順地收正，不會轉圈
   if (c.drift > 0.03 || (GAME.aid && sp > 9 && Math.abs(beta) > 0.13)) c.dl = 1; else if (c.drift < 0.004 && Math.abs(c.dg) < 0.02 && Math.abs(c.dgv) < 0.12) c.dl = 0;
   if (!c.dl) { const b0 = clamp(beta, -0.5, 0.5); c.dgv = clamp((b0 - c.dg) / dt, -1.2, 1.2) * 0.5 + c.dgv * 0.5; c.dg = b0; c.dw = Math.max(0, (c.dw || 0) - 5 * dt); return c.dw; }
-  // 目標角：彎越急、油門越深、方向盤打越多就越大，約 6°–20°；手煞車再加約 8°
-  const amp = (0.11 + 0.19 * smooth(0.006, 0.021, kt) + 0.05 * thr + 0.14 * hand) * (0.62 + 0.38 * smooth(0.3, 1, c.ds)) * (GAME.aid ? 1 : 1.2) / Math.sqrt(stab);
-  const tg = nd && !same ? 0 : -(c.dd || 0) * amp * c.drift, w = DRIFT.spring;
+  // 目標角：彎越急、油門越深、方向盤打越多就越大，約 7°–22°；手煞車再加約 8°，煞車甩尾再加約 14°（合計最多 35°）
+  const amp = Math.min(0.61, (0.12 + 0.2 * smooth(0.006, 0.021, kt) + 0.05 * thr + 0.14 * hand + DRIFT.brake * c.bd) * (0.62 + 0.38 * smooth(0.3, 1, Math.max(c.ds, c.bd))) * (GAME.aid ? 1 : 1.2) / Math.sqrt(stab));
+  const tg = nd && !same && !inB ? 0 : -(c.dd || 0) * amp * c.drift, w = DRIFT.spring + (DRIFT.kick - DRIFT.spring) * bd;
   c.dgv += (w * w * (tg - c.dg) - 2 * w * c.dgv) * dt; c.dg += c.dgv * dt;
   const wt = clamp(Math.max(c.drift * 2.4, Math.abs(c.dg) / 0.05), 0, 1) * smooth(6, 10.5, sp);
   c.dw = (c.dw || 0) + clamp(wt - (c.dw || 0), -5 * dt, 7 * dt);
@@ -5286,6 +5297,7 @@ function stepPlayer(c, dt) {
   // 甩尾過彎：見上面的 driftStep
   const beta = Math.atan2(v, Math.max(sp, 6)) * (u >= 0 ? 1 : -1);
   const W = c.broken || reverse || u < 1 ? 0 : driftStep(c, dt, !offroad, sp, beta, c.steer / Math.max(0.05, dmax), thr, brk, hb, ph.stab);
+  Fb *= 1 - 0.38 * W * (c.bd || 0); // 煞車甩尾時輪胎有一部分抓地用在側滑，煞車力跟著變小，才不會一甩就沒速度
   let Fyf = -mu * Fzf * pac(af), Fyr = -mu * (GAME.aid ? 1.13 : 1.05) * Fzr * pac(ar) * (hb > 0.5 ? 0.35 : 1);
   const sgnU = u > 0.3 ? 1 : u < -0.3 ? -1 : 0;
   // 煞車力依前後軸荷重分配（煞車時重量前移，前輪吃比較多），兩軸同時逼近抓地極限；放開煞車時維持原本的 62／38
@@ -5320,10 +5332,21 @@ function stepPlayer(c, dt) {
   Mz += -(r - rref) * Iz * (GAME.aid ? 2.1 : 0.7) * ph.stab * smooth(4, 14, sp);
   ay += edge * (1 - 0.9 * W);
   if (W > 0) {
-    // 路線：方向盤 → 橫向加速度的對應跟一般過彎相同，上限是輪胎抓地力；車身角度：偏航率讓側滑角貼著目標走
-    const cap = mu * (g * 1.02 + aero / m); ay = lerp(ay, clamp(u * rref * DRIFT.path, -cap, cap), W * 0.9);
-    const rd = ay / Math.max(u, 5) - c.dgv + DRIFT.hold * (beta - c.dg); Mz = lerp(Mz, (rd - r) * Iz * DRIFT.yaw, W);
-    ax -= v * r * (DRIFT.keep + 0.4 * thr) * W; // 側滑的速度損失只保留一部分，油門踩著就能一路滑出彎
+    // 路線：方向盤 → 轉彎加速度的對應跟一般過彎相同，上限是輪胎抓地力。煞車、油門都沿「行進方向」作用（不是車頭方向），
+    // 所以不管車身斜多少，踩煞車不會把車推向彎外、補油也不會把車拉向彎內
+    const V = Math.hypot(u, v), bd = c.bd || 0, cap = mu * (g * 1.02 + aero / m) * (1 + 0.22 * bd), cb = Math.cos(beta), sb = Math.sin(beta);
+    let ap = V * V * dl / (L * (1 + 0.0022 * V * V)) * DRIFT.path + edge * DRIFT.path;
+    // 煞車甩尾時車頭朝彎內斜，容易讓人以為轉過頭而回打：彎還沒過完時，幫忙讓路線順著彎道走、不貼到路邊（輔助關閉時沒有）
+    if (GAME.aid && bd > 0.02 && c.dh) {
+      const rv = angDiff(Math.atan2(c.vx, c.vz), tr.th), near = Math.max(0, Math.abs(_pp.d) - tr.hw + 1.9);
+      const need = V * V * trackAt(_pp.s + 3, _dkt).k - V * Math.sin(rv) * 1.4 - Math.sign(_pp.d) * near * 4;
+      ap = lerp(ap, need, DRIFT.guide * Math.min(1, bd * 1.6) * c.dh);
+    }
+    ap = clamp(ap, -cap, cap);
+    const al = (Fxr + Fxf - drag) / m - (1 - DRIFT.keep - 0.4 * thr) * Math.abs(ap * sb); // 側滑的速度損失只保留一部分，油門踩著就能一路滑出彎
+    ax = lerp(ax, al * cb - ap * sb, W); ay = lerp(ay, al * sb + ap * cb, W * 0.9);
+    // 車身角度：偏航率讓側滑角貼著目標走
+    const rd = ap / Math.max(V, 5) - c.dgv + DRIFT.hold * (beta - c.dg); Mz = lerp(Mz, (rd - r) * Iz * DRIFT.yaw, W);
   } else if (Math.abs(beta) > 0.2) { const ab = Math.abs(beta), k = (0.5 + 2.4 * smooth(0.17, 0.4, ab)) * smooth(8, 18, sp); // 關閉輔助時的輕微回穩
      Mz += Math.sign(beta) * ab * Iz * k * (beta * r < 0 ? 1 : 0.5); }
   u += (ax + v * r) * dt; v += (ay - u * r) * dt; r += Mz / Iz * dt;
@@ -5357,6 +5380,9 @@ function stepPlayer(c, dt) {
   c.s = _pp.s; c.d = _pp.d; c.v = u; c.offroad = offroad;
   c.slip = Math.max(Math.abs(ar) > 0.11 ? (Math.abs(ar) - 0.11) * 5 : 0, spinning * 2, Math.abs(af) > 0.14 ? (Math.abs(af) - 0.14) * 3 : 0, (brk > 0.9 && sp > 20) ? 0.15 : 0) * smooth(4, 12, sp);
   if (W > 0) c.slip = lerp(c.slip, smooth(0.05, 0.26, Math.abs(beta)), W);
+  // 煞車咬地的程度 0–1：剛踩下去最強，之後維持一部分。煞車聲、輪胎煙、胎痕都看它
+  const bite = braking && !offroad ? smooth(0.3, 0.9, brk) * smooth(5, 15, sp) : 0;
+  c.bt = bite > 0.2 ? (c.bt || 0) + dt : 0; c.lock = (c.lock || 0) + (bite * (0.42 + 0.58 * Math.exp(-c.bt * 1.8)) - (c.lock || 0)) * Math.min(1, dt * 16);
   // 畫面上的前輪與方向盤：甩尾時自動反打，指向車子真正前進的方向
   c.sv = lerp(c.steer, clamp(beta * 0.95 + c.steer * 0.2, -0.6, 0.6), W * smooth(0.04, 0.14, Math.abs(beta)));
   c.brakeLight = c.broken ? 0 : brk > 0.05 && !reverse ? 1 : 0;
@@ -5367,8 +5393,10 @@ function settleCar(c, dt, t) {
   const ad = Math.abs(c.d), y = t.y - t.bank * clamp(c.d, -t.hw, t.hw) - Math.max(0, ad - t.hw) * 0.05;
   c.y = y;
   const rel = angDiff(c.yaw, t.th);
-  const tp = Math.atan(t.grade) * Math.cos(rel) - clamp(c.ax, -14, 9) * 0.0032, tro = -Math.atan(t.bank) * Math.cos(rel) + clamp(c.latG || 0, -16, 16) * 0.0034;
-  c.pitch += (tp - c.pitch) * Math.min(1, dt * 9); c.roll += (tro - c.roll) * Math.min(1, dt * 8);
+  // 懸吊：煞車時車頭下沉、加速時車尾下沉、過彎時往彎外側傾。bp／br 是車身相對路面多傾的角度，畫車輪時扣回來，輪胎才會一直貼著路面
+  const sp = clamp(c.ax, -14, 9) * (c.ax < 0 ? 0.0031 : 0.0022), sr = clamp(c.latG || 0, -16, 16) * (0.0034 + 0.0008 * (c.bd || 0)), kp = Math.min(1, dt * 9), kr = Math.min(1, dt * 8);
+  const tp = Math.atan(t.grade) * Math.cos(rel) + sp, tro = -Math.atan(t.bank) * Math.cos(rel) + sr;
+  c.pitch += (tp - c.pitch) * kp; c.roll += (tro - c.roll) * kr; c.bp = (c.bp || 0) + (sp - (c.bp || 0)) * kp; c.br = (c.br || 0) + (sr - (c.br || 0)) * kr;
   c.spin += c.v / RW * dt;
   c.heave = (c.offroad ? (hash2(c.s * 3 | 0, 1, 1) - 0.5) * 0.03 : 0) + Math.sin(c.s * 0.9) * 0.002;
 }
@@ -5407,11 +5435,11 @@ function stepAI(c, dt, cars) {
   const lat = (c.d - d0) / Math.max(ds, 0.01);
   const lg = clamp(c.v * c.v * t.k / 12, -1, 1), sl = Math.sign(lg) * smooth(0.55, 1, Math.abs(lg)) * smooth(14, 22, c.v);
   c.sl = lerp(c.sl || 0, sl, Math.min(1, dt * 3.2)); // 對手車在急彎也帶一點側滑角
-  const yawT = t.th + Math.atan(lat) + t.k * 1.2 + c.sl * 0.12;
+  const yawT = t.th + Math.atan(lat) + t.k * 1.2 + c.sl * 0.2;
   c.yaw += angDiff(yawT, c.yaw) * Math.min(1, dt * 10);
   c.latG = c.v * c.v * t.k; c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.steer = clamp(t.k * 2.7 * 1.6, -0.5, 0.5);
   c.gear = c.v < 18 ? 1 : c.v < 28 ? 2 : c.v < 38 ? 3 : c.v < 48 ? 4 : c.v < 58 ? 5 : 6;
-  c.rpm = Math.max(1200, c.v / RW * GEARS[c.gear - 1] * FINAL * 60 / TAU); c.slip = Math.abs(c.sl) * 0.62; c.sv = lerp(c.steer, -c.sl * 0.1, Math.abs(c.sl)); c.offroad = false;
+  c.rpm = Math.max(1200, c.v / RW * GEARS[c.gear - 1] * FINAL * 60 / TAU); c.slip = Math.abs(c.sl) * 0.68; c.sv = lerp(c.steer, -c.sl * 0.17, Math.abs(c.sl)); c.offroad = false;
   settleCar(c, dt, t);
 }
 function collideCars(cars, dt = 0.0085) {
@@ -5431,31 +5459,6 @@ function collideCars(cars, dt = 0.0085) {
     if (p.carScrapeT >= SCRAPE_SEC) { p.carScrapeT = 0; registerHit(p, t.nx * side.sg, t.nz * side.sg, 3.5); registerHit(side.o, -t.nx * side.sg, -t.nz * side.sg, 3.5); } }
   else if (p.carScrapeT) { p.carScrapeGap = (p.carScrapeGap || 0) + dt; p.carScrapeT += dt; if (p.carScrapeGap > 0.35) p.carScrapeT = 0; }
 }
-
-// ── 音效（Web Audio 合成）
-const AUDIO = { ctx: null, on: false,
-  init() { if (this.ctx) return; try { const C = window.AudioContext || window.webkitAudioContext; const x = this.ctx = new C(); const master = this.master = x.createGain(); master.gain.value = 0.5; const comp = x.createDynamicsCompressor(); master.connect(comp); comp.connect(x.destination);
-      const mkN = () => { const b = x.createBuffer(1, x.sampleRate * 2, x.sampleRate), d = b.getChannelData(0); let l = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; l = l * 0.98 + w * 0.02; d[i] = w * 0.5 + l * 6; } const s = x.createBufferSource(); s.buffer = b; s.loop = true; s.start(); return s; };
-      this.eg = x.createGain(); this.eg.gain.value = 0; const sh = x.createWaveShaper(), cv = new Float32Array(256); for (let i = 0; i < 256; i++) { const t = i / 128 - 1; cv[i] = Math.tanh(t * 2.6); } sh.curve = cv;
-      this.ef = x.createBiquadFilter(); this.ef.type = 'lowpass'; this.ef.frequency.value = 900; this.ef.Q.value = 1.2;
-      this.o = [['sawtooth', 1, 0.5], ['square', 0.5, 0.42], ['sawtooth', 1.5, 0.18], ['triangle', 2, 0.2]].map(([ty, mul, gn]) => { const o = x.createOscillator(); o.type = ty; const g = x.createGain(); g.gain.value = gn; o.connect(g); g.connect(sh); o.start(); return { o, mul }; });
-      sh.connect(this.ef); this.ef.connect(this.eg); this.eg.connect(master);
-      const n1 = mkN(); this.tf = x.createBiquadFilter(); this.tf.type = 'bandpass'; this.tf.frequency.value = 1300; this.tf.Q.value = 5; this.tg = x.createGain(); this.tg.gain.value = 0; n1.connect(this.tf); this.tf.connect(this.tg); this.tg.connect(master);
-      { const o = this.so = x.createOscillator(), l = x.createOscillator(), lg = x.createGain(), f = x.createBiquadFilter(); o.type = 'sawtooth'; o.frequency.value = 700; l.frequency.value = 17; lg.gain.value = 26; l.connect(lg); lg.connect(o.frequency); f.type = 'bandpass'; f.frequency.value = 1250; f.Q.value = 2.2; this.sg = x.createGain(); this.sg.gain.value = 0; o.connect(f); f.connect(this.sg); this.sg.connect(master); o.start(); l.start(); } // 輪胎尖嘯
-      const n2 = mkN(); this.wf = x.createBiquadFilter(); this.wf.type = 'lowpass'; this.wf.frequency.value = 500; this.wg = x.createGain(); this.wg.gain.value = 0; n2.connect(this.wf); this.wf.connect(this.wg); this.wg.connect(master);
-      this.noise = mkN(); this.hg = x.createGain(); this.hg.gain.value = 0; const hf = x.createBiquadFilter(); hf.type = 'lowpass'; hf.frequency.value = 700; this.noise.connect(hf); hf.connect(this.hg); this.hg.connect(master);
-      this.on = true; } catch (e) { this.on = false; } },
-  update(c, thr) { if (!this.on) return; const x = this.ctx, t = x.currentTime, f = c.rpm / 60 * 2;
-    for (const o of this.o) o.o.frequency.setTargetAtTime(f * o.mul, t, 0.03);
-    this.ef.frequency.setTargetAtTime(500 + c.rpm * 0.22 + thr * 2200, t, 0.05);
-    const act = GAME.state === 'racing' || GAME.state === 'count' || GAME.state === 'finish';
-    this.eg.gain.setTargetAtTime(act && !GAME.paused && !(c.broken && c.v < 1) ? (0.1 + thr * 0.16) * (CAR_MODELS[c.model || 0].phys.ev ? 0.3 : 1) : 0, t, 0.06);
-    { const sl = act && !GAME.paused ? sat(c.slip) * (c.offroad ? 0.2 : 1) : 0; this.tg.gain.setTargetAtTime(Math.min(0.24, sl * 0.3), t, 0.09); this.tf.frequency.setTargetAtTime(860 + sl * 340 + Math.abs(c.v) * 7, t, 0.12); this.sg.gain.setTargetAtTime(Math.max(0, sl - 0.25) * 0.05, t, 0.1); this.so.frequency.setTargetAtTime(620 + sl * 150 + Math.abs(c.v) * 4, t, 0.14); }
-    this.wg.gain.setTargetAtTime(act && !GAME.paused ? Math.min(0.32, Math.abs(c.v) / 70 * 0.3 + (c.offroad ? 0.15 : 0)) : 0, t, 0.1); this.wf.frequency.setTargetAtTime(300 + Math.abs(c.v) * 22, t, 0.1);
-    this.master.gain.setTargetAtTime(GAME.muted ? 0 : 0.5, t, 0.05); },
-  hit(a) { if (!this.on) return; const t = this.ctx.currentTime; this.hg.gain.cancelScheduledValues(t); this.hg.gain.setValueAtTime(a * 0.9, t); this.hg.gain.exponentialRampToValueAtTime(0.001, t + 0.25); },
-  beep(f, d) { if (!this.on) return; const x = this.ctx, o = x.createOscillator(), g = x.createGain(); o.frequency.value = f; o.type = 'square'; g.gain.value = 0.12; g.gain.exponentialRampToValueAtTime(0.001, x.currentTime + d); o.connect(g); g.connect(this.master); o.start(); o.stop(x.currentTime + d); }
-};
 
 // ── 輸入
 function readInput(dt) {
@@ -5506,13 +5509,15 @@ function updateGameCamera(dt) {
   const vyaw = sp > 3 && !p.ai ? Math.atan2(p.vx, p.vz) : p.yaw;
   // 甩尾時鏡頭改跟著行進方向、轉得再柔一點：畫面穩穩朝前，看得到車身斜著滑過彎
   const dw = p.ai || p.air || p.spinO ? 0 : p.dw || 0, slipA = dw ? clamp(angDiff(vyaw, p.yaw), -0.5, 0.5) * dw : 0;
-  const tyaw = (p.air || p.spinO) ? trackAt(p.s, _at).th : p.yaw + angDiff(vyaw, p.yaw) * (0.45 + 0.33 * dw);
+  const tyaw = (p.air || p.spinO) ? trackAt(p.s, _at).th : p.yaw + angDiff(vyaw, p.yaw) * (0.45 + (0.33 + 0.12 * (p.bd || 0)) * dw);
   if (!CS.init) { CS.yaw = tyaw; CS.init = true; }
   CS.yaw += angDiff(tyaw, CS.yaw) * Math.min(1, dt * (mode === 4 ? 1.2 : 5.5 - 0.9 * dw));
   REN.cockpitOn = false; CAM.near = 0.4;
-  let fov = 60 + smooth(20, 70, sp) * 12 + Math.min(3.5, Math.abs(slipA) * 14);
+  // 煞車甩尾：鏡頭稍微拉遠、抬高、視野變寬，看得到整台車橫著滑；煞車咬地時有細微抖動
+  const slide = CS.slide = lerp(CS.slide || 0, dw * Math.min(1, (p.bd || 0) * 1.3), Math.min(1, dt * 3.5)), bite = p.ai ? 0 : (p.lock || 0) * 0.6 + slide * 0.4;
+  let fov = 60 + smooth(20, 70, sp) * 12 + Math.min(3.5, Math.abs(slipA) * 14) + slide * 3.5;
   const shake = (GAME.shake || 0); GAME.shake = shake * Math.exp(-dt * 6);
-  const jx = (hash2(REN.frame, 1, 3) - 0.5) * (shake * 0.25 + sp * 0.00025), jy = (hash2(REN.frame, 2, 3) - 0.5) * (shake * 0.25 + sp * 0.0003);
+  const jx = (hash2(REN.frame, 1, 3) - 0.5) * (shake * 0.25 + sp * 0.00025 + bite * 0.014), jy = (hash2(REN.frame, 2, 3) - 0.5) * (shake * 0.25 + sp * 0.0003 + bite * 0.018);
   if (GAME.show) {
     const S = GAME.show, t = trackAt(S.s0 + SHOW_LEN, _at), orb = Math.max(0, S.t - SHOW_T) * 0.16 + (GAME.drag ? 0 : 0) + GAME.camYaw;
     const R = REN.w < REN.h ? 10 : 8.2, a = 0.42 + orb, ox = R * Math.cos(a), oz = R * Math.sin(a);
@@ -5523,7 +5528,7 @@ function updateGameCamera(dt) {
     setCameraLook(cx, Math.max(groundY(cx, cz) + 1.0, p.y + 1.35), cz, p.x - fz * k, p.y + 0.6 + ty, p.z + fx * k); fov = 44;
   } else if (mode <= 1 || mode === 4) {
     const orbit = mode === 4 || GAME.mode === 'cruise', menu = mode === 4 && GAME.state === 'menu';
-    const dist = (mode === 0 ? 5.6 : mode === 1 ? 8.5 : menu ? 11 : 13) * GAME.camDist; let hh = mode === 0 ? 1.75 : mode === 1 ? 2.6 : menu ? 2.7 : 4.2;
+    const dist = (mode === 0 ? 5.6 + slide * 0.8 : mode === 1 ? 8.5 : menu ? 11 : 13) * GAME.camDist; let hh = mode === 0 ? 1.75 + slide * 0.22 : mode === 1 ? 2.6 : menu ? 2.7 : 4.2;
     const yaw = CS.yaw + GAME.camYaw + PI, pit = clamp(GAME.camPitch + (mode === 4 ? 0.12 : 0), -0.25, 1.2);
     let cx = p.x + Math.sin(yaw) * dist * Math.cos(pit), cz = p.z + Math.cos(yaw) * dist * Math.cos(pit);
     if (orbit) { // 環繞車子時鏡頭留在路面上方，不會鑽進路邊的樹叢；轉到車側時靠得比較近，高度跟著放低
@@ -5541,12 +5546,12 @@ function updateGameCamera(dt) {
     } else
     { const ly = p.yaw + (mode <= 1 ? angDiff(CS.yaw, p.yaw) * 0.62 * dw : 0); // 視線也偏向行進方向
       let ax = 0, az = 0; if (menu) { const f = 440 / innerWidth, k = f < 0.6 ? f * Math.tan(CAM.fov / 2) * REN.w / REN.h : 0; ax = (p.z - cz) * k; az = (cx - p.x) * k; } // 選單佔了左邊 440 px：車子移到右邊空白處的中間
-      setCameraLook(cx + jx, cyy + jy, cz, p.x + ax + Math.sin(ly) * la * Math.cos(GAME.camYaw), p.y + 1.05 + Math.sin(p.pitch) * la, p.z + az + Math.cos(ly) * la * Math.cos(GAME.camYaw), p.air ? 0 : -p.roll * 0.15 - slipA * 0.12); }
+      setCameraLook(cx + jx, cyy + jy, cz, p.x + ax + Math.sin(ly) * la * Math.cos(GAME.camYaw), p.y + 1.05 + Math.sin(p.pitch) * la, p.z + az + Math.cos(ly) * la * Math.cos(GAME.camYaw), p.air ? 0 : -p.roll * 0.15 - slipA * (0.12 + 0.05 * slide)); }
     if (mode === 4 && !p.broken) fov = 50;
   } else {
     carMatrix(p, _cm); const o = [0, 0, 0], e = mode === 2 ? [0, 1.12, 1.18] : [0.36, 1.13, 0.02];
     M4.tp(_cm, e[0], e[1], e[2], o);
-    CS.hy = lerp(CS.hy || 0, slipA * 0.6 + (mode === 3 ? clamp(p.steer * 0.35, -0.16, 0.16) * (1 - dw) : 0), Math.min(1, dt * 6)); // 車內／引擎蓋視角：頭轉向車子前進的方向
+    CS.hy = lerp(CS.hy || 0, slipA * (0.6 + 0.12 * (p.bd || 0)) + (mode === 3 ? clamp(p.steer * 0.35, -0.16, 0.16) * (1 - dw) : 0), Math.min(1, dt * 6)); // 車內／引擎蓋視角：頭轉向車子前進的方向
     const yaw = GAME.camYaw + CS.hy, pit = -GAME.camPitch * 0.8 - 0.03;
     const lx = Math.sin(yaw) * Math.cos(pit), ly = Math.sin(pit), lz = Math.cos(yaw) * Math.cos(pit), d = [0, 0, 0];
     M4.td(_cm, lx, ly, lz, d);
@@ -5702,7 +5707,7 @@ function stepGame(dt) {
   if (GAME.state === 'menu' && p.s > S_FINISH - 400) placeOnTrack(p, 300, -1.5);
   stepFX(dt); stepBreakdown(p, dt);
   netTick(dt);
-  AUDIO.update(p, p.ai ? 0.3 : p.broken ? 0 : INP.thr);
+  AUDIO.update(p, p.ai ? 0.3 : p.broken ? 0 : INP.thr); MUSIC.tick();
 }
 function finishRace() {
   GAME.state = 'finish'; const p = GAME.player; updateHUD(0);
@@ -5730,9 +5735,9 @@ function stepShow(c, dt) {
   settleCar(c, dt, t);
   if (f >= 1 && !S.card) { S.card = true; showCarCard(S.model, true); }
 }
-function showMenu() { document.body.classList.remove('show-result', 'show-pause', 'hud-on'); document.body.classList.add('show-menu'); GAME.paused = false; startSession('attract'); if (typeof updateGoLabel === 'function') updateGoLabel(); }
-function beginRace() { AUDIO.init(); if (AUDIO.ctx && AUDIO.ctx.state === 'suspended') AUDIO.ctx.resume(); document.body.classList.remove('show-menu', 'show-result', 'show-pause'); GAME.paused = false; CS.init = false; startSession(GAME.selMode || 'race'); if (GAME.selMode === 'cruise') toast('環景巡航：拖曳畫面可 360° 環視，按 C 切換視角'); }
-function togglePause() { if (GAME.online) return; if (GAME.state !== 'racing' && GAME.state !== 'count') return; GAME.paused = !GAME.paused; document.body.classList.toggle('show-pause', GAME.paused); }
+function showMenu() { document.body.classList.remove('show-result', 'show-pause', 'hud-on'); document.body.classList.add('show-menu'); GAME.paused = false; AUDIO.wake(); startSession('attract'); if (typeof updateGoLabel === 'function') updateGoLabel(); }
+function beginRace() { document.body.classList.remove('show-menu', 'show-result', 'show-pause'); GAME.paused = false; AUDIO.init(); AUDIO.wake(); CS.init = false; startSession(GAME.selMode || 'race'); MUSIC.begin(); if (GAME.selMode === 'cruise') toast('環景巡航：拖曳畫面可 360° 環視，按 C 切換視角'); }
+function togglePause() { if (GAME.online) return; if (GAME.state !== 'racing' && GAME.state !== 'count') return; GAME.paused = !GAME.paused; document.body.classList.toggle('show-pause', GAME.paused); if (GAME.paused) AUDIO.sleep(); else AUDIO.wake(); }
 
 // ==== 14_routes.js ====
 // ───────────────────────── 三條路線 ─────────────────────────
@@ -5970,8 +5975,8 @@ function netHandle(m) {
     netStatus('房主已出發，載入路線中…' + (NET.bots ? '（' + NET.bots + ' 台電腦車補位）' : ''));
     (async () => { if (!ROUTE || ROUTE.key !== m.route) await loadRoute(m.route); GAME.tod = m.tod; setTimeOfDay(m.tod); setSeg('sTod', m.tod); REN.forceFar = true; setSeg('sMode', 'online'); GAME.selMode = 'online'; document.body.classList.add('mp'); netRender(); netSend({ t: 'ready' }); })().catch(e => netStatus('路線載入失敗：' + e.message));
   } else if (m.t === 'go') {
-    NET.fins = {}; if (AUDIO.ctx && AUDIO.ctx.state === 'suspended') AUDIO.ctx.resume();
-    document.body.classList.remove('show-menu', 'show-result', 'show-pause'); GAME.paused = false; CS.init = false; startSession('online');
+    NET.fins = {};
+    document.body.classList.remove('show-menu', 'show-result', 'show-pause'); GAME.paused = false; AUDIO.wake(); CS.init = false; startSession('online'); MUSIC.begin();
   } else if (m.t === 's') {
     const c = GAME.cars.find(c => c.netId === m.id); if (!c || !c.remote) return;
     netApply(c, m);
@@ -6024,7 +6029,7 @@ function stepRemote(c, dt) {
   const t = trackAt(c.s, _rt);
   c.x = t.x + t.nx * c.d; c.z = t.z + t.nz * c.d;
   c.yaw += angDiff(t.th + (c.nrel || 0), c.yaw) * Math.min(1, dt * 10);
-  c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.latG = c.v * c.v * t.k; c.offroad = false; { const ra = Math.abs(angDiff(c.yaw, t.th)); c.slip = ra < 0.9 ? smooth(0.08, 0.26, ra) * smooth(9, 15, c.v) : 0; } // 其他玩家甩尾時也看得到輪胎煙與胎痕
+  c.vx = t.tx * c.v; c.vz = t.tz * c.v; c.latG = c.v * c.v * t.k; c.offroad = false; { const ra = Math.abs(angDiff(c.yaw, t.th)); c.slip = ra < 0.9 ? smooth(0.08, 0.26, ra) * smooth(9, 15, c.v) : 0; c.puff = ra < 0.9 ? smooth(0.28, 0.5, ra) : 0; } // 其他玩家甩尾時也看得到輪胎煙與胎痕
   c.gear = c.v < 18 ? 1 : c.v < 28 ? 2 : c.v < 38 ? 3 : c.v < 48 ? 4 : c.v < 58 ? 5 : 6;
   settleCar(c, dt, t);
   if (c.nro) { c.roll = c.nro; c.y += c.nay; }
@@ -6076,17 +6081,18 @@ function fxSpawn(x, y, z, vx, vy, vz, life, s0, s1, dark) {
 }
 const _fxo = [0, 0, 0];
 function fxEmitCar(c, dt) {
-  // 後輪打滑：柏油上冒白色輪胎煙，草地上揚起塵土
-  const sl = c.air ? 0 : (c.slip || 0) - 0.28;
-  if (sl > 0 && Math.abs(c.v || 0) > 5 && c.lod !== 0) {
-    c.dsAcc = Math.min(4, (c.dsAcc || 0) + (c === GAME.player ? 62 : 30) * Math.min(0.72, sl) * dt * (REN.q === QUALITY.min ? 0.4 : REN.q === QUALITY.low ? 0.7 : 1));
+  // 後輪打滑：柏油上冒白色輪胎煙，草地上揚起塵土。煞車甩尾時更濃、更大團；重踩煞車時四個輪子都會冒一陣
+  const me = c === GAME.player, sl = c.air ? 0 : (c.slip || 0) - 0.28, big = c.puff = me ? Math.min(1, (c.bd || 0) * 1.3) * (c.dw || 0) : c.puff || 0, lock = c.air || !me ? 0 : Math.max(0, (c.lock || 0) - 0.3);
+  if ((sl > 0 || lock > 0) && Math.abs(c.v || 0) > 5 && c.lod !== 0) {
+    const q = REN.q === QUALITY.min ? 0.4 : REN.q === QUALITY.low ? 0.7 : 1, back = Math.max(0, Math.min(0.72, sl)) * (me ? 62 : 30) * (1 + 0.8 * big), all = lock * 70;
+    c.dsAcc = Math.min(5, (c.dsAcc || 0) + (back + all) * dt * q);
     if (c.dsAcc >= 1) {
       carMatrix(c, _cm); const M = CARM.models[c.model || 0];
       while (c.dsAcc >= 1) {
-        c.dsAcc -= 1; const sx = Math.random() < 0.5 ? -1 : 1, q = 0.28 + Math.random() * 0.2;
-        M4.tp(_cm, sx * 0.82, 0.14, -M.zw - 0.12, _fxo);
-        const ox = Math.cos(c.yaw) * sx, oz = -Math.sin(c.yaw) * sx, w = 0.5 + Math.random() * 0.8;
-        fxSpawn(_fxo[0], _fxo[1], _fxo[2], c.vx * q + ox * w + (Math.random() - 0.5) * 0.7, 0.35 + Math.random() * 0.55, c.vz * q + oz * w + (Math.random() - 0.5) * 0.7, 0.85 + Math.random() * 0.75, 0.2, 1.35 + Math.random() * 0.9, c.offroad ? -1 : 2);
+        c.dsAcc -= 1; const sx = Math.random() < 0.5 ? -1 : 1, front = Math.random() * (back + all) < all * 0.6, h = 0.28 + Math.random() * 0.2 + 0.14 * big;
+        M4.tp(_cm, sx * 0.82, 0.14, front ? M.zw - 0.1 : -M.zw - 0.12, _fxo);
+        const ox = Math.cos(c.yaw) * sx, oz = -Math.sin(c.yaw) * sx, w = 0.5 + Math.random() * (0.8 + 0.7 * big), g = front ? 0.7 : 1 + 0.4 * big;
+        fxSpawn(_fxo[0], _fxo[1], _fxo[2], c.vx * h + ox * w + (Math.random() - 0.5) * 0.7, 0.35 + Math.random() * (0.55 + 0.35 * big), c.vz * h + oz * w + (Math.random() - 0.5) * 0.7, (0.85 + Math.random() * 0.75) * (1 + 0.3 * big), 0.2 + 0.08 * big, (1.35 + Math.random() * 0.9) * g, c.offroad ? -1 : 2 + (front ? 0 : big));
       }
     }
   }
@@ -6127,7 +6133,7 @@ function drawFX() {
     const o = i * 13, q = i * 9, a = p[o + 6]; d[q + 8] = p[o + 12];
     d[q] = p[o]; d[q + 1] = p[o + 1]; d[q + 2] = p[o + 2]; d[q + 3] = lerp(p[o + 8], p[o + 9], 1 - (1 - a) * (1 - a));
     d[q + 4] = a; d[q + 5] = p[o + 10]; d[q + 6] = p[o + 11];
-    d[q + 7] = Math.min(1, a * 10) * Math.pow(1 - a, 1.4) * (p[o + 10] < -1.5 ? 1 : p[o + 10] > 1.5 ? 0.3 : p[o + 10] < 0 ? 0.55 : 0.25 + 0.4 * p[o + 10]);
+    d[q + 7] = Math.min(1, a * 10) * Math.pow(1 - a, 1.4) * (p[o + 10] < -1.5 ? 1 : p[o + 10] > 1.5 ? 0.3 + 0.16 * (p[o + 10] - 2) : p[o + 10] < 0 ? 0.55 : 0.25 + 0.4 * p[o + 10]);
   }
   gl.disable(gl.CULL_FACE);
   gl.bindVertexArray(FX.vao.vao); gl.bindBuffer(gl.ARRAY_BUFFER, FX.vao.instBuf); gl.bufferData(gl.ARRAY_BUFFER, d.subarray(0, FX.n * 9), gl.DYNAMIC_DRAW);
@@ -6137,7 +6143,7 @@ function drawFX() {
 function fxClear() { FX.n = 0; skidClear(); }
 
 // ── 胎痕：後輪打滑時留在路面上的黑色胎印。環狀緩衝，滿了就從最舊的開始覆蓋，約半分鐘淡掉
-const SKID = { max: 3000, w: 0, n: 0, t: 0, d: new Float32Array(24), vao: null };
+const SKID = { max: 5000, w: 0, n: 0, t: 0, d: new Float32Array(24), vao: null };
 const SKID_VS = GLSL_HEAD + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aA; out vec3 vA; out vec3 vW;
 void main(){ vA = aA; vW = aPos; gl_Position = uViewProj * vec4(aPos, 1.); }`;
@@ -6158,14 +6164,15 @@ function initSkid() {
 }
 function skidClear() { SKID.w = SKID.n = 0; for (const c of GAME.cars) c.sk = null; }
 function skidStep(c) {
-  // 自己的車滑一點就留痕；其他車要滑得夠多、而且在鏡頭附近才留（省下緩衝，也不會把整條路畫滿）
-  const me = c === GAME.player, far = !me && Math.hypot(c.x - CAM.pos[0], c.z - CAM.pos[2]) > 130;
-  const a = c.air || c.offroad || far || Math.abs(c.v || 0) < 4 ? 0 : clamp(((c.slip || 0) - (me ? 0.24 : 0.46)) * 1.7, 0, 1), seg = me ? 0.3 : 1.4;
-  if (a <= 0 && !c.sk) return;
-  if (!c.sk) c.sk = [null, null];
-  const M = CARM.models[c.model || 0], cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), sp = Math.hypot(c.vx, c.vz) || 1, px = c.vz / sp * 0.105, pz = -c.vx / sp * 0.105; let live = false;
-  for (let w = 0; w < 2; w++) {
-    const sx = (w ? -0.8 : 0.8) * (M.sp.dsg.wid || 1), x = c.x + cy * sx - sy * M.zw, z = c.z - sy * sx - cy * M.zw, L = c.sk[w];
+  // 自己的車滑一點就留痕，重踩煞車時四個輪子都有；其他車要滑得夠多、而且在鏡頭附近才留（省下緩衝，也不會把整條路畫滿）
+  const me = c === GAME.player, far = !me && Math.hypot(c.x - CAM.pos[0], c.z - CAM.pos[2]) > 130, off = c.air || c.offroad || far || Math.abs(c.v || 0) < (me ? 2.5 : 4);
+  const ar = off ? 0 : clamp(((c.slip || 0) - (me ? 0.24 : 0.46)) * 1.7, 0, 1), al = off || !me ? 0 : clamp(((c.lock || 0) - 0.12) * 1.3, 0, 0.75), seg = me ? 0.3 : 1.4;
+  if (ar <= 0 && al <= 0 && !c.sk) return;
+  if (!c.sk) c.sk = [null, null, null, null];
+  const M = CARM.models[c.model || 0], cy = Math.cos(c.yaw), sy = Math.sin(c.yaw), sp = Math.hypot(c.vx, c.vz) || 1, hw = 0.105 + 0.06 * Math.min(1, Math.abs(c.vx * cy - c.vz * sy) / sp * 2), px = c.vz / sp * hw, pz = -c.vx / sp * hw; let live = false;
+  for (let w = 0; w < 4; w++) {
+    const front = w > 1, a = front ? al : Math.max(ar, al); if (a <= 0 && !c.sk[w]) continue;
+    const sx = (w & 1 ? -0.8 : 0.8) * (M.sp.dsg.wid || 1), sz = front ? M.zw : -M.zw, x = c.x + cy * sx + sy * sz, z = c.z - sy * sx + cy * sz, L = c.sk[w];
     if (L) { const dx = x - L.x, dz = z - L.z, l2 = dx * dx + dz * dz; if (l2 > 9) { c.sk[w] = null; continue; } if (l2 < seg) { live = true; continue; } }
     else if (a <= 0) continue;
     const y = groundY(x, z) + 0.012, N = { x, y, z, px, pz, a: L ? a : 0 };
@@ -6518,13 +6525,288 @@ function aiAvoid(c, want, t) {
 // 起霧強度（依玩家位置）
 function fogAt(s) { const f = ROUTE.fog; if (!f) return 0; return smooth(f[0] - 40, f[0] + 140, s) * (1 - smooth(f[1] - 140, f[1] + 40, s)); }
 
+// ==== 18_sound.js ====
+// ───────────────────────── 音效（Web Audio 即時合成，沒有外部音檔） ─────────────────────────
+// 訊號路徑：引擎、風聲、輪胎、煞車、碰撞 → master → 壓縮 → out → 喇叭；背景音樂（19_music.js）自己一條接到 out，不會跟著引擎聲忽大忽小
+const AUDIO = { ctx: null, on: false,
+  init() { if (this.ctx) return; try { const C = window.AudioContext || window.webkitAudioContext; const x = this.ctx = new C();
+      const gain = (v, to) => { const g = x.createGain(); g.gain.value = v; g.connect(to); return g; };
+      const filt = (type, f, q, to) => { const b = x.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.connect(to); return b; };
+      const loop = (b, to) => { const s = x.createBufferSource(); s.buffer = b; s.loop = true; s.connect(to); s.start(); return s; };
+      { // 最後一關：平常不動聲音，太大聲時柔和壓平，不會破音
+        const ws = x.createWaveShaper(), cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const v = i / 256 - 2, a = Math.abs(v); cv[i] = Math.sign(v) * (a < 0.7 ? a : 0.7 + 0.29 * Math.tanh((a - 0.7) / 0.29)); } ws.curve = cv; ws.connect(x.destination); this.out = gain(0.5, ws); }
+      const comp = x.createDynamicsCompressor(); comp.connect(this.out); const master = this.master = gain(0.5, comp);
+      const nb = x.createBuffer(1, x.sampleRate * 2, x.sampleRate); { const d = nb.getChannelData(0); let l = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; l = l * 0.98 + w * 0.02; d[i] = w * 0.5 + l * 6; } }
+      // 引擎
+      this.eg = gain(0, master); this.ef = filt('lowpass', 900, 1.2, this.eg); const sh = x.createWaveShaper(), cv = new Float32Array(256); for (let i = 0; i < 256; i++) { const t = i / 128 - 1; cv[i] = Math.tanh(t * 2.6); } sh.curve = cv; sh.connect(this.ef);
+      this.o = [['sawtooth', 1, 0.5], ['square', 0.5, 0.42], ['sawtooth', 1.5, 0.18], ['triangle', 2, 0.2]].map(([ty, mul, gn]) => { const o = x.createOscillator(); o.type = ty; o.connect(gain(gn, sh)); o.start(); return { o, mul }; });
+      // 輪胎：側滑時的尖叫（tyS）＋胎面摩擦的沙沙聲（tg）
+      this.tyG = gain(0, master); this.tyS = loop(squealBuf(x, 2.9, [742, 905, 1086], { harm: 9, tilt: 0.85, rough: 0.05, drift: 0.045, lo: 0.25 }), filt('highpass', 520, 0.7, filt('peaking', 2300, 0.9, this.tyG)));
+      this.tg = gain(0, master); this.tf = filt('bandpass', 1300, 2.2, this.tg); loop(nb, this.tf);
+      // 煞車：輪胎咬住地面的「吱——」（bkS）、煞車皮夾碟盤的摩擦聲（pdG）、快停住時的「嘰」（stG）
+      this.bkG = gain(0, master); this.bkS = loop(squealBuf(x, 2.3, [588, 701, 866], { harm: 8, tilt: 0.7, rough: 0.09, drift: 0.03, lo: 0.4, pulse: 11.5 }), filt('highpass', 420, 0.7, filt('peaking', 1900, 1, this.bkG)));
+      this.pdG = gain(0, master); loop(nb, filt('bandpass', 3100, 0.8, this.pdG)); this.pdL = gain(0, master); loop(nb, filt('lowpass', 170, 0.8, this.pdL));
+      this.stG = gain(0, master); this.stS = loop(this.bkS.buffer, filt('bandpass', 2300, 4, this.stG)); this.stS.playbackRate.value = 2.6;
+      // 收油時排氣管的「啪、啪」
+      { const b = this.pop = x.createBuffer(1, x.sampleRate * 0.09 | 0, x.sampleRate), d = b.getChannelData(0), sr = x.sampleRate, k = 1 - Math.exp(-TAU * 1300 / sr); let l = 0, l2 = 0; for (let i = 0; i < d.length; i++) { const t = i / sr; l += (Math.random() * 2 - 1 - l) * k; l2 += (l - l2) * k; d[i] = Math.tanh((l2 * 7 * Math.exp(-t * 62) + Math.sin(TAU * 92 * t) * Math.exp(-t * 44)) * 1.6) * Math.min(1, t * 700) * Math.min(1, (0.09 - t) * 80); } }
+      // 風聲、碰撞
+      this.wg = gain(0, master); this.wf = filt('lowpass', 500, 1, this.wg); loop(nb, this.wf);
+      this.hg = gain(0, master); loop(nb, filt('lowpass', 700, 1, this.hg));
+      this.on = true; } catch (e) { this.on = false; } },
+  // 瀏覽器規定要等玩家點過畫面或按過鍵才能出聲；暫停、切到別的分頁時整個停住（不出聲也不耗電），回來再接著播
+  wake(tap) { if (!this.ctx) { if (!tap || !MUSIC.on) return; this.init(); } const x = this.ctx; if (!x || x.state === 'running' || x.state === 'closed' || GAME.paused || document.hidden) return; try { const q = x.resume(); if (q && q.catch) q.catch(() => { }); } catch (e) { } },
+  sleep() { const x = this.ctx; if (x && x.state === 'running') try { const q = x.suspend(); if (q && q.catch) q.catch(() => { }); } catch (e) { } },
+  update(c, thr) { if (!this.on) return; const x = this.ctx, t = x.currentTime, v = Math.abs(c.v), f = c.rpm / 60 * 2, to = (p, val, tc) => { if (Math.abs(val - p.was) <= Math.abs(p.was) * 0.002) return; p.was = val; p.setTargetAtTime(val, t, tc); }; // 沒變就不重設，省處理器
+    const act = (GAME.state === 'racing' || GAME.state === 'count' || GAME.state === 'finish') && !GAME.paused, ev = CAR_MODELS[c.model || 0].phys.ev;
+    for (const o of this.o) to(o.o.frequency, f * o.mul, 0.03);
+    to(this.ef.frequency, 500 + c.rpm * 0.22 + thr * 2200, 0.05);
+    to(this.eg.gain, act && !(c.broken && c.v < 1) ? (0.1 + thr * 0.16) * (ev ? 0.3 : 1) : 0, 0.06);
+    // 側滑：滑得越多越響、音調越高；煞車甩尾時最響
+    const sl = act ? sat(c.slip) * (c.offroad ? 0.2 : 1) * smooth(3, 10, v) : 0, bd = c.bd || 0, hot = this.hot = smooth(0.18, 0.85, sl);
+    to(this.tyG.gain, hot * (0.25 + 0.17 * bd), 0.05); to(this.tyS.playbackRate, 0.84 + 0.14 * sl + 0.0035 * clamp(v - 10, 0, 40), 0.09);
+    to(this.tf.frequency, 860 + sl * 340 + v * 7, 0.12);
+    // 踩煞車：剛踩下去那一下最高、最響，之後隨車速慢慢變低變小
+    const lock = act ? c.lock || 0 : 0, brk = act && c.brakeLight && !c.ai ? INP.brk : 0, first = Math.exp(-(c.bt || 0) * 5);
+    to(this.tg.gain, Math.min(0.24, sl * 0.18 + lock * 0.12), 0.07);
+    to(this.bkG.gain, lock * 0.44 * (1 - 0.35 * hot), lock > (this.lk || 0) ? 0.012 : 0.06); this.lk = lock;
+    to(this.bkS.playbackRate, 0.82 + 0.0062 * v + 0.15 * first, 0.04);
+    to(this.pdG.gain, brk * smooth(2, 16, v) * 0.075, 0.035); to(this.pdL.gain, brk * smooth(5, 25, v) * 0.16, 0.05);
+    to(this.stG.gain, brk * smooth(7, 3, v) * smooth(0.25, 1, v) * 0.17, 0.05); to(this.stS.playbackRate, 2.3 + 0.12 * v, 0.05);
+    // 高轉速收油、踩煞車退檔：排氣管回火
+    this.cd = Math.max(0, (this.cd || 0) - 1 / 60);
+    if (act && !c.ai && !ev && !c.broken && thr < 0.2 && this.pt > 0.5 && c.rpm > 4300 && this.cd <= 0) { this.cd = 0.8; for (let i = 0, n = brk ? 6 : 3, q = t + 0.05; i < n; i++, q += 0.04 + Math.random() * 0.12) this.shot(this.pop, q, 0.75 + Math.random() * 0.6, 0.25 + Math.random() * 0.35); }
+    this.pt = thr;
+    to(this.wg.gain, act ? Math.min(0.32, v / 70 * 0.3 + (c.offroad ? 0.15 : 0)) : 0, 0.1); to(this.wf.frequency, 300 + v * 22, 0.1);
+    to(this.master.gain, GAME.muted ? 0 : 0.5, 0.05); },
+  shot(b, at, rate, vol) { const x = this.ctx, s = x.createBufferSource(), g = x.createGain(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = vol; s.connect(g); g.connect(this.master); s.start(at); },
+  hit(a) { if (!this.on) return; const t = this.ctx.currentTime; this.hg.gain.cancelScheduledValues(t); this.hg.gain.setValueAtTime(a * 0.9, t); this.hg.gain.exponentialRampToValueAtTime(0.001, t + 0.25); },
+  beep(f, d) { if (!this.on) return; const x = this.ctx, o = x.createOscillator(), g = x.createGain(); o.frequency.value = f; o.type = 'square'; g.gain.value = 0.12; g.gain.exponentialRampToValueAtTime(0.001, x.currentTime + d); o.connect(g); g.connect(this.master); o.start(); o.stop(x.currentTime + d); }
+};
+// 橡膠「黏住—滑開」的振動：幾條輪胎各有基頻 f（帶 harm 個泛音，tilt 決定亮不亮），音高（drift 慢慢飄、rough 粗糙的抖動）和大小（最小 lo）不停變化。
+// pulse：每秒幾次的斷續，像防鎖死煞車一咬一放。頭尾交疊淡接，可以無縫循環
+function squealBuf(x, sec, f, o) {
+  const N = 1024, sr = 24000, n = sec * sr | 0, cf = sr * 0.3 | 0, nz = squealBuf.nz || (squealBuf.nz = Float32Array.from({ length: 65536 }, () => Math.random() * 2 - 1)), d = new Float32Array(n + cf), tab = new Float32Array(N + 1), k1 = 8 / sr, k2 = 50 / sr, k3 = 900 / sr;
+  for (let h = 1; h <= o.harm; h++) { const a = Math.pow(h, -o.tilt); for (let i = 0; i <= N; i++) tab[i] += a * Math.sin(TAU * (h * i / N + h * h * 0.27)); }
+  for (const f0 of f) {
+    let ph = Math.random(), w = 0, wt = 0, e = 0.6, et = 0.6, j = 0, pp = Math.random(), z = Math.random() * 65536 | 0;
+    for (let i = 0; i < n + cf; i++) {
+      if (!(i & 255)) { if (Math.random() < 0.09) wt = (Math.random() * 2 - 1) * o.drift; if (Math.random() < 0.16) et = o.lo + (1 - o.lo) * Math.random(); }
+      w += (wt - w) * k1; e += (et - e) * k2; j += (nz[z++ & 65535] - j) * k3; ph += f0 * (1 + w + j * o.rough * 3) / sr; if (ph >= 1) ph -= 1;
+      let a = e; if (o.pulse) { pp += o.pulse * (1 + w * 4) / sr; if (pp >= 1) pp -= 1; a *= 0.62 + 0.38 * Math.min(1, Math.abs(pp - 0.5) * 5); }
+      const q = ph * N, k = q | 0; d[i] += (tab[k] + (tab[k + 1] - tab[k]) * (q - k)) * a;
+    }
+  }
+  const b = x.createBuffer(1, n, sr), r = b.getChannelData(0); let mx = 0;
+  for (let i = 0; i < n; i++) { let v = d[i]; if (i < cf) { const a = i / cf * PI / 2; v = v * Math.sin(a) + d[n + i] * Math.cos(a); } r[i] = v; if (Math.abs(v) > mx) mx = Math.abs(v); }
+  for (let i = 0; i < n; i++) r[i] = Math.tanh(r[i] / mx * 2.2) * 0.8;
+  return b;
+}
+
+// ==== 19_music.js ====
+// ───────────────────────── 背景音樂 ─────────────────────────
+// 全部用程式作曲、合成，沒有外部音檔。三條路線各一首，選到哪條就在背景執行緒（Worker）一段一段算好，主程式只負責把算好的段落接起來播，比賽時幾乎不花效能。
+// 譜的寫法：一小節 16 格。數字／字母＝音階第幾音（1 主音、8 高八度、a＝10、b＝11…；S＝升高的第 7 音），「-」延長、「.」休止。
+//   ch 每小節和弦｜ld 主旋律｜ls 主旋律音色｜bs 低音（o 根音、O 高八度、f 五度）｜gt 電吉他（x 悶音、X 開放）｜st 和弦短音｜ar 分散和弦｜pd 和弦鋪底
+//   k 大鼓 s 小鼓 h 閉合鈸 o 開鈸 w 木魚（數字＝力度）｜fill 最後一小節過門｜rise 結尾往上衝的風聲
+const SONGS = {
+  // 139 稜線：山道快節奏電子舞曲（E 小調）
+  r139: { bpm: 154, root: 64, scale: [0, 2, 3, 5, 7, 8, 10], order: ['riff', 'verse', 'pre', 'cho', 'cho2', 'riff', 'brk', 'cho', 'cho2'],
+    dr: { k: '9...9...9...9...', s: '....9.......9...', h: '4.3.4.3.4.3.4.3.', o: '..7...7...7...7.' },
+    sec: {
+      intro: { ch: 'Em B', k: '9...9...9...9... 9...9...9.9.9999', s: '................ 3.4.5.6.77889999', h: '4343434343434343', o: '................', bs: 'o.o.o.o.o.o.o.o.', ar: 0.7, rise: 2 },
+      riff: { ch: 'C D Bm Em C D Em B', ld: 'a..9..8.a..9..8. b..a..9.b..a..9. 9..8..7.9..8..7. 8..7..5.8.9.a.c. c..a..8.c..b..a. b..9..7.b..c..d. e..c..a.e..d..c. c-------5.7.9.b.', ls: 'brass', bs: '..oO..oO..oO..oO', gt: 'X--X--X-X--X--X-', pd: 0.5, crash: 1 },
+      verse: { ch: 'Em Em C D Em Em C B', ld: '5-----5-4-3----- 3-4---3-1------- ..1-3-4---3-1--- 2-----3-2------- 5-----5-7-5----- 5-4---3-5------- ..6-5-4---3-4--- 5---------------', ls: 'soft', bs: 'o.oOo.oOo.oOo.oO', gt: 'x.x.x.x.x.x.x.x.', ar: 0.5 },
+      pre: { ch: 'Am Bm C D Am Bm C B', ld: '4---4-5-6---5-4- 5---5-6-7---6-5- 6---6-7-8---7-6- 7---7-8-9------- a---9-8-9---8-6- 9---8-7-8---7-5- 8---8---a---a--- b---b---c-------', ls: 'soft', bs: '..o...o...o...o.', gt: 'X---------------', pd: 0.8, ar: 0.6, fill: 1, rise: 2 },
+      cho: { ch: 'C D Bm Em C D G G', ld: 'a-----9-8---5--- 9-----a-b------- b---9---7---9--- 8-----------5-7- 8---8-9-a---9-8- 9---9-a-b---a-9- c-----------a-b- c-------e---c---', ls: 'brass', bs: 'o.oOo.oOo.oOo.oO', gt: 'X-----X---X-----', pd: 1, ar: 0.5, h: '5343534353435343', crash: 1 },
+      cho2: { ch: 'C D Bm Em Am B Em Em', ld: 'd-----c-a---8--- b-----a-9---7--- 9---7---9---b--- c-----------c-b- a---8---a---d--- c---9---S---9--- 8--------------- ........5.7.8.9.', ls: 'brass', bs: 'o.oOo.oOo.oOo.oO', gt: 'X-----X---X-----', pd: 1, ar: 0.5, h: '5343534353435343', fill: 1 },
+      brk: { ch: 'C D Em G C D B B', ld: '................ ................ ................ ................ a-------9------- b-------a------- 9-------S------- b---------------', ls: 'soft', k: '9............... 9............... 9............... 9............... 9.......9....... 9.......9....... 9...9...9...9... 9.9.9.9.99999999', s: '................ ................ ................ ................ ................ ................ ....5.......5... 5.5.6.6.77778899', h: '..3...3...3...3.', o: '................', bs: 'o---------------', ar: 1, pd: 1, rise: 3 } } },
+  // 墾丁台 26：海邊兜風（D 大調）
+  kenting: { bpm: 128, root: 62, scale: [0, 2, 4, 5, 7, 9, 11], order: ['riff', 'verse', 'pre', 'cho', 'riff', 'brk', 'cho', 'cho2'],
+    dr: { k: '9...9...9...9...', s: '....8.......8...', h: '3142314231423142', o: '..5...5...5...5.', w: '..6..6....6..6..' },
+    sec: {
+      intro: { ch: 'G A', k: '9...9...9...9... 9...9...9.9.9.9.', s: '................ ........5.6.7788', h: '4242424242424242', o: '................', bs: 'o.......o.......', st: 'x..x..x...x..x..', rise: 2 },
+      riff: { ch: 'D A Bm G D A G A', ld: '5..5..8...6.5.3. 5..5..9...6.5.2. 6..6..a...9.8.6. 8..6..5.6.8----- a..a..9...8.9.5. 9..9..8...7.8.5. 8..8..6.5.6.8.9. a..9..8.9-------', ls: 'pluck', bs: 'o..o..o...o.o.O.', st: 'x..x..x...x..x..', pd: 0.5, crash: 1 },
+      verse: { ch: 'Bm G D A Bm G Em A', ld: '6---5-6-8------- ......6-5-3----- 3---2-3-5------- ......3-2------- 6---5-6-8---9--- 8---6-5-6------- 4---5-6---5-4--- 5-------9-------', ls: 'soft', bs: '..o...o...o..oO.', ar: 0.8, pd: 0.4 },
+      pre: { ch: 'Em F#m G A', ld: '4-4-4-5-6---5-4- 5-5-5-6-7---6-5- 6-6-6-7-8---7-6- 7---8---9-------', ls: 'soft', bs: 'o.o.o.o.o.o.o.o.', st: '....x.......x...', pd: 1, fill: 1, rise: 2 },
+      cho: { ch: 'D A Bm G D A G A', ld: '5-8---9-a-----9- 9---8-7-5------- 6-8---9-a-----b- a---9-8-6------- 5-8---9-a-----c- c---b-a-9-----8- 8---9-a-b---a-9- 9-------7---9---', ls: 'brass', bs: 'o..o..o.o..o..O.', st: 'x..x..x...x..x..', pd: 1, ar: 0.5, crash: 1 },
+      cho2: { ch: 'Bm G D A Bm G A A', ld: 'a---9-8-9---8-6- 8---6-5-6------- 5-8---9-a-----9- 9---8-7-9------- a---9-8-9---a-b- d-----c-b---a--- 9---9-a-9---7--- 9---------------', ls: 'brass', bs: 'o..o..o.o..o..O.', st: 'x..x..x...x..x..', pd: 1, ar: 0.5, fill: 1 },
+      brk: { ch: 'G A F#m Bm G A', ld: '..6-5-6-8------- ..9-8-7-9------- ..a-9-8-6------- ..8-6-5-6------- 8-------b------- 9-------c-------', ls: 'soft', k: '9............... 9............... 9............... 9............... 9...9...9...9... 9...9...9.9.9999', s: '................ ................ ................ ................ ....4.......4... 4.4.5.5.66667788', h: '..3...3...3...3.', o: '................', bs: 'o---------------', ar: 1, pd: 1, rise: 2 } } },
+  // 大鵬灣賽車場：電子搖滾（D 小調）
+  dapeng: { bpm: 142, root: 62, scale: [0, 2, 3, 5, 7, 8, 10], order: ['riff', 'riff', 'verse', 'cho', 'riff', 'brk', 'cho', 'cho2'],
+    dr: { k: '9..7......9..7..', s: '....9..3....9..3', h: '6.4.6.4.6.4.6.4.', o: '................' },
+    sec: {
+      intro: { ch: 'Dm A', k: '9...9...9...9... 9...9...99999999', s: '................ 4.4.5.5.66778899', h: '4.4.4.4.4.4.4.4.', bs: 'oooooooooooooooo', gt: 'x.x.x.x.x.x.x.x.', rise: 2 },
+      riff: { ch: 'Dm Dm Bb C Dm Dm Gm A', ld: '1.18.17.18.1a.17 1.18.17.16.15.17 6.68.6a.68.67.6a 7.79.7b.79.78.79 1.18.17.18.1a.17 1.18.1a.1c.1a.19 4.46.48.4b.4a.48 5.59.5S.59.5c.59', ls: 'edge', bs: 'o.oo.oo.oo.oo.oo', gt: 'x.xX-xX-xX-xX-xX', crash: 1 },
+      verse: { ch: 'Dm Dm Bb C Dm Dm Bb A', ld: '................ ..5-4-3---4-5--- 3------------... ..4-3-2---3-4--- 5------------... ..7-6-5---6-7--- 6-----5-3---5--- 5---------------', ls: 'soft', bs: 'ooOoooOoooOoooOo', gt: 'x...x...x...x...', ar: 0.7 },
+      cho: { ch: 'Bb C Dm F Gm A Dm C', ld: 'c---b-a---8-a--- b-----a-9------- 8---9-a---c----- c-----b-a------- d---c-b---d----- c---9---S---9--- 8-----7-5------- 4-5-7---9-----7-', ls: 'brass', bs: 'ooOoooOoooOoooOo', gt: 'X-----X---X-----', pd: 1, k: '9...9...9...9...', o: '..6...6...6...6.', crash: 1 },
+      cho2: { ch: 'Bb C Dm F Gm A Dm Dm', ld: 'c---b-a---c-d--- e-----d-c---b--- a---9-8---a----- c-----a-c------- d---c-b---d-f--- c-----9-S---9--- 8-----------7-9- 8---------------', ls: 'brass', bs: 'ooOoooOoooOoooOo', gt: 'X-----X---X-----', pd: 1, k: '9...9...9...9...', o: '..6...6...6...6.', fill: 1 },
+      brk: { ch: 'Dm Bb F C Dm Bb Gm A', ld: '................ ................ ................ ................ 8-------a------- 8-------6------- 6-------8------- S-------9-------', ls: 'soft', k: '9............... 9............... 9............... 9............... 9.......9....... 9.......9....... 9...9...9...9... 9.9.9.9.99999999', s: '................ ................ ................ ................ ................ ................ ....5.......5... 5.5.6.6.77778899', h: '..3...3...3...3.', bs: 'o---------------', ar: 1, pd: 1, rise: 3 } } }
+};
+const SONG_TAIL = 1.7; // 每段最後多算幾秒殘響，和下一段的開頭疊在一起
+
+// 合成器。會被轉成文字放進 Worker 執行，所以裡面不能用到外面的任何東西。
+// 是產生器函式：每算一小步就 yield 一次（沒有 Worker 可用時，主程式可以每幀只算一點點）；算完一段時 yield { id, L, R }
+function* songRender(SR, song, tail) {
+  const { PI, sin, exp, pow, tanh, min, max, tan, abs, round } = Math, TAU = PI * 2, freq = m => 440 * pow(2, (m - 69) / 12);
+  let seed = 7; const rnd = () => ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 0) / 4294967296, nz = () => rnd() * 2 - 1;
+  // 鋸齒波表：每半個八度一張，高音少放幾個泛音，才不會有刺耳的雜訊
+  const N = 2048, SIN = new Float32Array(N + 1), SAW = [], top = o => 20 * pow(2, (o + 1) / 2); for (let i = 0; i <= N; i++) SIN[i] = sin(TAU * i / N);
+  { const a = new Float32Array(N + 1); let h = 1; for (let o = 21; o >= 0; o--) { const H = min(1000, SR * 0.45 / top(o)); for (; h <= H; h++) { const g = 0.64 / h; for (let i = 0; i < N; i++) a[i] += g * SIN[i * h & N - 1]; } a[N] = a[0]; SAW[o] = a.slice(); } }
+  const sawOf = f => SAW[max(0, min(21, Math.ceil(2 * Math.log2(f / 20)) - 1))];
+  yield;
+  // 鼓：每種先算好一下，之後只要照拍子貼上去
+  const smp = (sec, fn) => { const a = new Float32Array(sec * SR | 0); for (let i = 0; i < a.length; i++) a[i] = fn(i / SR, i) * min(1, (a.length - i) / 200); return a; };
+  const bq = (f, q) => { const g = tan(PI * min(0.45, f / SR)), k = 1 / q, a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2; let c1 = 0, c2 = 0; return (x, hi) => { const v3 = x - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3; c1 = 2 * v1 - c1; c2 = 2 * v2 - c2; return hi === 2 ? v1 * k : hi ? x - k * v1 - v2 : v2; }; };
+  const soft = (f, a) => { const k = 1 - exp(-TAU * f / SR); let y = 0; for (let i = 0; i < a.length; i++) a[i] = y += (a[i] - y) * k; return a; }; // 高頻修圓，小喇叭聽起來才不刺耳
+  let p = 0; const KICK = smp(0.34, t => { p += (46 + 118 * exp(-t * 30) + 420 * exp(-t * 190)) / SR; return tanh(sin(TAU * p) * 1.7 * min(1, t * 900) * exp(-max(0, t - 0.03) * 10.5)) * 0.95 + nz() * exp(-t * 420) * 0.25; });
+  const f1 = bq(1900, 0.8), f2 = bq(900, 0.7), f3 = bq(7600, 0.8), f4 = bq(6800, 0.8), f5 = bq(4200, 0.7), f6 = bq(5200, 1.2), f7 = bq(1300, 1.1);
+  const SNARE = soft(8500, smp(0.3, t => (sin(TAU * 188 * t + 1.6 * exp(-t * 60)) * exp(-t * 30) * 0.65 + f2(f1(nz(), 2), 1) * exp(-t * 17) * 1.25) * min(1, t * 1500))), CLAP = soft(7500, smp(0.3, t => f7(nz(), 2) * 2.5 * (t < 0.011 ? exp(-t * 240) : t < 0.022 ? exp(-(t - 0.011) * 240) : exp(-(t - 0.022) * 24))));
+  const met = t => { let s = 0; for (const f of [2050, 3080, 3690, 5230, 5410, 8010]) s += sin(TAU * f * t) > 0 ? 1 : -1; return s / 6; };
+  const HAT = soft(9500, smp(0.06, t => f3(nz() * 0.8 + met(t) * 0.5, 1) * exp(-t * 85) * 1.35)), OPEN = soft(8500, smp(0.24, t => f4(nz() * 0.7 + met(t) * 0.6, 1) * exp(-t * 15) * min(1, t * 900) * 1.3)), CRASH = soft(6500, smp(2, t => f5(nz() + met(t * 1.13) * 0.35, 1) * (exp(-t * 2.6) * 0.75 + exp(-t * 14) * 0.45) * min(1, t * 400) * 1.2));
+  yield;
+  const SHAKE = smp(0.05, t => f6(nz(), 2) * 1.6 * min(1, t * 90) * exp(-t * 60)), WOOD = smp(0.09, t => (sin(TAU * 820 * t) + 0.5 * sin(TAU * 1240 * t)) * exp(-t * 75) * min(1, t * 1500)); let q = 0; const TOM = [150, 118, 88].map(f => { q = 0; return smp(0.36, t => { q += f * (1 + 0.9 * exp(-t * 22)) / SR; return tanh(sin(TAU * q) * 1.5) * exp(-t * 9) * min(1, t * 900) + nz() * exp(-t * 90) * 0.15; }); });
+  // 音色：n 幾個微微走音的鋸齒波、det 走音（音分）、w 左右展開、cut 濾波頻率、env／ed 一開始多亮（八度）與變暗速度、a d s r 音量起伏、vib 抖音、oct 加一層高八度、rv／ec 殘響與回音量
+  const TONE = {
+    brass: { n: 5, det: 13, w: 0.75, cut: 3600, env: 1.4, ed: 0.11, q: 0.8, a: 0.005, d: 0.16, s: 0.66, r: 0.05, v: 0.27, vib: 9, oct: 0.32, rv: 0.2, ec: 0.24 },
+    soft: { n: 3, det: 8, w: 0.45, cut: 2600, env: 0.9, ed: 0.18, q: 0.9, a: 0.012, d: 0.3, s: 0.74, r: 0.09, v: 0.3, vib: 13, oct: 0.12, rv: 0.3, ec: 0.3 },
+    pluck: { n: 3, det: 7, w: 0.6, cut: 1300, env: 2.5, ed: 0.08, q: 1, a: 0.002, d: 0.2, s: 0.22, r: 0.1, v: 0.5, vib: 0, oct: 0.45, rv: 0.28, ec: 0.34 },
+    edge: { n: 3, det: 10, w: 0.5, cut: 2200, env: 1.7, ed: 0.06, q: 1.5, a: 0.002, d: 0.1, s: 0.45, r: 0.03, v: 0.32, vib: 0, oct: 0.3, rv: 0.14, ec: 0.14 },
+    arp: { n: 2, det: 6, w: 1, cut: 1100, env: 2.3, ed: 0.05, q: 1.3, a: 0.002, d: 0.09, s: 0.06, r: 0.05, v: 0.24, vib: 0, oct: 0, rv: 0.3, ec: 0.42 },
+    pad: { n: 4, det: 17, w: 1, cut: 2100, env: 0, ed: 1, q: 0.7, a: 0.1, d: 1, s: 1, r: 0.16, v: 0.062, vib: 0, oct: 0, rv: 0.32, ec: 0 },
+    stab: { n: 3, det: 9, w: 0.8, cut: 1700, env: 1.9, ed: 0.08, q: 0.8, a: 0.002, d: 0.13, s: 0.22, r: 0.06, v: 0.15, vib: 0, oct: 0, rv: 0.26, ec: 0.1 }
+  };
+  const spb = 60 / song.bpm, st = spb / 4, bar = spb * 4, big = Math.ceil((8 * bar + tail) * SR) + 8;
+  const dL = new Float32Array(big), dR = new Float32Array(big), mL = new Float32Array(big), mR = new Float32Array(big), rs = new Float32Array(big), es = new Float32Array(big); // 鼓、音樂（會隨大鼓閃一下）、殘響與回音的送出量
+  const ph = new Float64Array(8), inc = new Float64Array(8), gl = new Float64Array(8), gr = new Float64Array(8);
+  const tone = (t, len, m, P, vel) => {
+    const f = freq(m), T = sawOf(f * 1.02), n = P.n, i0 = round(t * SR), end = min(big - i0, round((len + P.r * 7) * SR)), key = pow(f / 440, 0.35), sv = P.s + (1 - P.s) * exp(-max(0, len - P.a) / P.d), nm = P.v * vel / Math.sqrt(n);
+    for (let k = 0; k < n; k++) { const u = n > 1 ? k / (n - 1) * 2 - 1 : 0, pan = u * P.w * 0.9; ph[k] = rnd() * N; inc[k] = f * pow(2, u * P.det / 1200) * N / SR; gl[k] = nm * Math.sqrt(1 - pan); gr[k] = nm * Math.sqrt(1 + pan); }
+    let amp = 0, da = 0, a1 = 0, a2 = 0, a3 = 0, l1 = 0, l2 = 0, r1 = 0, r2 = 0, vb = 1; const k0 = 1 / P.q;
+    for (let i = 0; i < end; i++) {
+      if (!(i & 31)) {
+        const tt = i / SR, g = tan(PI * min(0.42, P.cut * key * pow(2, P.env * exp(-tt / P.ed)) / SR)); a1 = 1 / (1 + g * (g + k0)); a2 = g * a1; a3 = g * a2;
+        const go = tt < P.a ? tt / P.a : tt < len ? P.s + (1 - P.s) * exp(-(tt - P.a) / P.d) : sv * exp(-(tt - len) / P.r); da = (go - amp) / 32;
+        if (P.vib && tt > 0.22) vb = pow(2, P.vib / 1200 * min(1, (tt - 0.22) * 4) * sin(TAU * 5.6 * tt));
+      }
+      amp += da; let l = 0, r = 0;
+      for (let k = 0; k < n; k++) { let x = ph[k]; const j = x | 0, s = T[j] + (T[j + 1] - T[j]) * (x - j); l += s * gl[k]; r += s * gr[k]; x += inc[k] * vb; ph[k] = x >= N ? x - N : x; }
+      let v3 = l - l2, v1 = a1 * l1 + a2 * v3, v2 = l2 + a2 * l1 + a3 * v3; l1 = 2 * v1 - l1; l2 = 2 * v2 - l2; l = v2 * amp;
+      v3 = r - r2; v1 = a1 * r1 + a2 * v3; v2 = r2 + a2 * r1 + a3 * v3; r1 = 2 * v1 - r1; r2 = 2 * v2 - r2; r = v2 * amp;
+      const o = i0 + i, mo = l + r; mL[o] += l; mR[o] += r; rs[o] += mo * P.rv; es[o] += mo * P.ec;
+    }
+  };
+  const bass = (t, len, m, vel) => { // 低音：鋸齒波＋下面墊一層正弦波，濾波一開一關有彈性
+    const f = freq(m), T = sawOf(f), i0 = round(t * SR), end = min(big - i0, round((len + 0.09) * SR)), step = f * N / SR; let x = rnd() * N, y = 0, amp = 0, da = 0, a1 = 0, a2 = 0, a3 = 0, c1 = 0, c2 = 0, e1 = 0, e2 = 0; const k0 = 1 / 0.9;
+    for (let i = 0; i < end; i++) {
+      if (!(i & 31)) { const tt = i / SR, g = tan(PI * min(0.4, 560 * pow(2, 2.2 * exp(-tt / 0.08)) / SR)); a1 = 1 / (1 + g * (g + k0)); a2 = g * a1; a3 = g * a2; const go = tt < 0.003 ? tt / 0.003 : (0.6 + 0.4 * exp(-tt / 0.11)) * (tt < len ? 1 : exp(-(tt - len) / 0.014)); da = (go - amp) / 32; }
+      amp += da; const j = x | 0, s = T[j] + (T[j + 1] - T[j]) * (x - j); x += step; if (x >= N) x -= N;
+      let v3 = s - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3; c1 = 2 * v1 - c1; c2 = 2 * v2 - c2; v3 = v2 - e2; v1 = a1 * e1 + a2 * v3; v2 = e2 + a2 * e1 + a3 * v3; e1 = 2 * v1 - e1; e2 = 2 * v2 - e2;
+      const z = tanh((v2 * 2.2 + SIN[y | 0] * 0.5) * 1.3) * amp * vel * 0.25; y += step; if (y >= N) y -= N; mL[i0 + i] += z; mR[i0 + i] += z;
+    }
+  };
+  const guitar = (t, len, m, open, vel) => { // 電吉他強力和弦（根音＋五度＋八度）：左右各彈一次，破音後過音箱
+    const i0 = round(t * SR), end = min(big - i0, round((len + 0.06) * SR)), lp = 1 - exp(-TAU * 7500 / SR), hp = 1 - exp(-TAU * 260 / SR);
+    for (let c = 0; c < 2; c++) {
+      const D = c ? mR : mL, fs = [0, 7, 12].map((d, k) => freq(m + d) * pow(2, (c ? 1 : -1) * (3 + k) / 1200)), T = fs.map(f => sawOf(f)), X = fs.map(() => rnd() * N), I = fs.map(f => f * N / SR), cab = bq(4300, 1.3), late = c ? round(0.006 * SR) : 0; let h = 0, y = 0;
+      for (let i = 0; i < end; i++) {
+        let s = 0; for (let k = 0; k < 3; k++) { const j = X[k] | 0; s += (T[k][j] + (T[k][j + 1] - T[k][j]) * (X[k] - j)) * (k ? 0.75 : 1); X[k] += I[k]; if (X[k] >= N) X[k] -= N; }
+        const tt = i / SR, e = min(1, tt * 500) * (open ? 0.55 + 0.45 * exp(-tt * 5) : exp(-tt * 19)) * (tt < len ? 1 : exp(-(tt - len) * 90)); h += (s - h) * hp; s = cab(tanh((s - h) * (open ? 6 : 4.4)), 0); y += (s - y) * lp; const o = i0 + i + late; if (o < big) { D[o] += y * e * vel * 0.15; rs[o] += y * e * vel * 0.015; }
+      }
+    }
+  };
+  const hit = (b, t, v, pan, rv) => { const i0 = round(t * SR), n = min(b.length, big - i0), l = v * (1 - max(0, pan)), r = v * (1 + min(0, pan)), w = rv * v; for (let i = 0; i < n; i++) { const s = b[i]; dL[i0 + i] += s * l; dR[i0 + i] += s * r; rs[i0 + i] += s * w; } };
+  const sweep = (t, len) => { // 進下一段之前往上衝的風聲
+    const i0 = round(t * SR), n = min(big - i0, round(len * SR)); let c1 = 0, c2 = 0, a1 = 0, a2 = 0, a3 = 0; for (let i = 0; i < n; i++) { const u = i / n; if (!(i & 63)) { const g = tan(PI * min(0.4, 350 * pow(18, u) / SR)); a1 = 1 / (1 + g * (g + 0.5)); a2 = g * a1; a3 = g * a2; } const v3 = nz() - c2, v1 = a1 * c1 + a2 * v3, v2 = c2 + a2 * c1 + a3 * v3; c1 = 2 * v1 - c1; c2 = 2 * v2 - c2; const s = v1 * u * u * 0.16 * min(1, (n - i) / 600), w = sin(u * 9) * 0.5; dL[i0 + i] += s * (1 - w); dR[i0 + i] += s * (1 + w); rs[i0 + i] += s * 0.2; } };
+  const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }, up = (pc, lo) => lo + ((pc - lo) % 12 + 12) % 12;
+  const chord = s => { let r = PC[s[0]], i = 1; if (s[i] === '#') { r++; i++; } else if (s[i] === 'b') { r--; i++; } r = (r + 12) % 12; return { bass: up(r, 31), gtr: up(r, 38), notes: [r, r + (s[i] === 'm' ? 3 : 4), r + 7].map(x => up(x, 57)).sort((a, b) => a - b) }; };
+  const deg = c => { if (c === 'S') return song.root + 11; const d = parseInt(c, 18) - 1, L = song.scale.length; return song.root + 12 * Math.floor(d / L) + song.scale[(d % L + L) % L]; };
+  const barOf = (s, b) => { if (!s) return ''; const a = s.split(' '); return a[b % a.length]; }, notes = (s, fn) => { for (let i = 0; i < s.length; i++) if (s[i] !== '.' && s[i] !== '-') { let j = i + 1; while (s[j] === '-') j++; fn(s[i], i * st, (j - i) * st, i); } };
+  // 殘響：八條長短不一的延遲線互相回授
+  const FD = [1117, 1361, 1557, 1733, 1949, 2203, 2437, 2711].map(d => new Float32Array(d * SR / 44100 | 0));
+  let lead = 0;
+  for (const id in song.sec) {
+    const S = song.sec[id], ch = S.ch.split(' ').map(chord), bars = ch.length, len = bars * bar, n = Math.ceil((len + tail) * SR), todo = [], add = f => todo.push(f), D = k => S[k] === undefined ? song.dr[k] : S[k];
+    dL.fill(0); dR.fill(0); mL.fill(0); mR.fill(0); rs.fill(0); es.fill(0); const kicks = [];
+    for (let b = 0; b < bars; b++) {
+      const t0 = b * bar, C = ch[b], P = TONE[S.ls], last = S.fill && b === bars - 1;
+      notes(barOf(S.ld, b), (c, t, l, i) => { const m = deg(c), v = (i % 4 ? 0.9 : 1) * (S.ls === 'edge' && l <= st && (i + 1) % 3 ? 0.72 : 1); add(() => tone(t0 + t, l * 0.94, m, P, v)); if (P.oct) add(() => tone(t0 + t, l * 0.9, m + 12, P, v * P.oct)); });
+      notes(barOf(S.bs, b), (c, t, l) => add(() => bass(t0 + t, l * 0.86, C.bass + (c === 'O' ? 12 : c === 'f' ? 7 : 0), c === 'O' ? 0.85 : 1)));
+      notes(barOf(S.gt, b), (c, t, l) => add(() => guitar(t0 + t, l * 0.95, C.gtr, c === 'X', c === 'X' ? 0.85 : 1)));
+      notes(barOf(S.st, b), (c, t, l) => { for (const m of C.notes) add(() => tone(t0 + t, st * 1.6, m, TONE.stab, 1)); });
+      if (S.pd) for (const m of C.notes) add(() => tone(t0, bar * 0.98, m, TONE.pad, S.pd));
+      if (S.ar) { const A = [0, 1, 2, 3, 4, 5, 4, 3, 2, 1, 2, 3, 4, 5, 3, 1]; for (let i = 0; i < 16; i++) { const k = A[i], m = C.notes[k % 3] + 12 * (k / 3 | 0); add(() => tone(t0 + i * st, st * 0.8, m, TONE.arp, S.ar * (i % 4 ? 0.8 : 1))); } }
+      const each = (k, fn) => { const s = barOf(D(k), b); for (let i = 0; i < s.length; i++) if (s[i] > '0') fn(t0 + i * st, s[i] / 9, i); };
+      each('k', (t, v) => { kicks.push(t); add(() => hit(KICK, t, v * v * 0.5, 0, 0)); });
+      if (!last) each('s', (t, v) => add(() => { hit(SNARE, t, v * v * 0.62, 0, 0.12); hit(CLAP, t, v * v * 0.72, 0, 0.18); }));
+      else for (let i = 0; i < 16; i++) { const v = 0.35 + 0.65 * i / 15; if (i < 8) add(() => hit(SNARE, t0 + i * st, v * v * 0.5, 0, 0.1)); else add(() => hit(TOM[i < 10 ? 0 : i < 13 ? 1 : 2], t0 + i * st, 0.5, i < 10 ? -0.4 : i < 13 ? 0.1 : 0.4, 0.12)); }
+      each('h', (t, v, i) => add(() => hit(song.dr.w ? SHAKE : HAT, t, v * (song.dr.w ? 0.75 : 0.7), i & 2 ? 0.25 : 0.1, 0.02))); each('o', (t, v) => add(() => hit(OPEN, t, v * 0.42, -0.15, 0.04))); if (song.dr.w && !S.k) each('w', (t, v, i) => add(() => hit(WOOD, t, v * 0.2, i & 1 ? 0.5 : -0.5, 0.25)));
+    }
+    if (S.crash) add(() => hit(CRASH, 0, 0.42, 0.1, 0.12)); if (S.rise) add(() => sweep(len - S.rise * bar, S.rise * bar));
+    for (const f of todo) { f(); yield; }
+    // 大鼓一下，其他聲音跟著縮一下：舞曲的彈跳感
+    const L = new Float32Array(n), R = new Float32Array(n), duck = S.k && !S.gt ? 0.3 : 0.42; kicks.sort((a, b) => a - b);
+    for (const v of FD) v.fill(0); const ix = FD.map(() => 0), lp = new Float64Array(8), eb = [new Float32Array(st * 3 * SR | 0), new Float32Array(st * 3 * SR | 0)], damp = 1 - exp(-TAU * 5200 / SR), eg = 1 - exp(-TAU * 2600 / SR); let ei = 0, e0 = 0, e1 = 0, kd = 0, last = -9, hp0 = 0, hp1 = 0; const hk = 1 - exp(-TAU * 28 / SR);
+    for (let i = 0; i < n; i++) {
+      if (!(i & 15)) { const t = i / SR; while (kd < kicks.length && kicks[kd] <= t) last = kicks[kd++]; } const kt = i / SR - last, g = kt < 0.4 ? 1 - duck * exp(-kt * 11) * min(1, kt * 220 + 0.2) : 1;
+      e0 += (eb[1][ei] - e0) * eg; e1 += (eb[0][ei] - e1) * eg; eb[0][ei] = es[i] + e0 * 0.42; eb[1][ei] = e1 * 0.9; const xl = e1, xr = e0 * 1.1; if (++ei >= eb[0].length) ei = 0;
+      let sum = 0; const x = rs[i] + (xl + xr) * 0.18; let wl = 0, wr = 0; for (let k = 0; k < 8; k++) { const v = FD[k][ix[k]]; lp[k] += (v - lp[k]) * damp; sum += lp[k]; if (k & 1) wl += lp[k]; else wr += lp[k]; }
+      sum *= 0.25; for (let k = 0; k < 8; k++) { FD[k][ix[k]] = x * (k & 2 ? -0.5 : 0.5) + (lp[k] - sum) * 0.8; if (++ix[k] >= FD[k].length) ix[k] = 0; }
+      let l = dL[i] + (mL[i] + xl * 0.5 + wl * 0.34) * g, r = dR[i] + (mR[i] + xr * 0.5 + wr * 0.34) * g; hp0 += (l - hp0) * hk; hp1 += (r - hp1) * hk; L[i] = tanh((l - hp0) * 1.05) * 0.92; R[i] = tanh((r - hp1) * 1.05) * 0.92;
+      if (!(i & 8191)) yield;
+    }
+    { const f = min(n, 0.25 * SR | 0); for (let i = 0; i < f; i++) { L[n - 1 - i] *= i / f; R[n - 1 - i] *= i / f; } }
+    yield { id, bars, L, R };
+  }
+}
+
+// 播放：把算好的段落一段接一段排進 Web Audio。開賽時從前奏（intro）開始，算準時間讓主題正好在綠燈亮起的那一刻出來；最後一段播完回到 order 第一段
+const MUSIC = { on: true, vol: 0.42, key: '', sec: {}, live: [], bus: null, next: 0, pos: 1, sync: false, job: 0, w: null, gen: null,
+  setup() { try { this.on = localStorage.getItem('r139_music') !== '0'; } catch (e) { } this.ui(); setInterval(() => { if (!WORLD_READY) this.tick(); }, 250); }, // 載入路線時主迴圈停著，用計時器接手排下一段
+  ui() { const v = this.on; setSeg('sMusic', v ? 1 : 0); for (const id of ['bMus', 'bMus2']) { const b = $(id); b.setAttribute('aria-pressed', v ? 'true' : 'false'); b.title = '背景音樂：' + (v ? '開' : '關') + '（N）'; } $('bMus2').textContent = '背景音樂：' + (v ? '開' : '關'); },
+  set(v) { if (v === this.on) return; this.on = v; try { localStorage.setItem('r139_music', v ? '1' : '0'); } catch (e) { } this.ui(); toast('背景音樂：' + (v ? '開' : '關')); if (v) { AUDIO.wake(true); if (ROUTE) this.load(ROUTE.key); } else this.cut(0.3); },
+  halt() { this.job++; if (this.w) this.w.terminate(); this.w = this.gen = null; },
+  load(key) { // 在背景算好這條路線的曲子（電腦約 3 秒，前奏不到半秒就好）；手機、平板用較低的取樣率，省記憶體和電
+    if (!this.on || key === this.key || !SONGS[key]) return; this.halt(); this.cut(0.8); this.key = key; this.sec = {};
+    const a = [REN.touch ? 32000 : 48000, SONGS[key], SONG_TAIL], job = this.job, slow = () => { if (job === this.job) { this.halt(); this.gen = songRender(...a); } };
+    try { if (!this.url) this.url = URL.createObjectURL(new Blob([songRender.toString() + '\nonmessage=e=>{for(const r of songRender(...e.data))if(r)postMessage(r,[r.L.buffer,r.R.buffer]);postMessage(0)}'], { type: 'text/javascript' }));
+      const w = this.w = new Worker(this.url); w.onmessage = e => { if (job !== this.job) return; if (e.data) this.sec[e.data.id] = e.data; else this.halt(); }; w.onerror = e => { e.preventDefault(); slow(); }; w.postMessage(a);
+    } catch (e) { slow(); } },
+  leave(key) { if (key === this.key) return; this.halt(); this.cut(1); this.key = ''; this.sec = {}; }, // 換路線：舊曲子淡出並釋放記憶體，新路線載入好再換新曲
+  begin() { this.cut(0.6); this.sync = true; }, // 新的一場：從前奏開始
+  cut(t) { const x = AUDIO.ctx; this.next = 0; this.pos = 1; this.sync = false; if (!x || !this.bus) return; const n = x.currentTime; this.bus.gain.setTargetAtTime(0, n, t / 4); for (const s of this.live) try { s.stop(n + t * 1.3); } catch (e) { } this.live = []; this.bus = null; },
+  feed(r) { // 把算好的聲音搬進 AudioBuffer：每幀只搬一小塊，畫面才不會頓一下
+    if (!r.buf) { r.buf = AUDIO.ctx.createBuffer(2, r.L.length, REN.touch ? 32000 : 48000); r.at = 0; return; }
+    const a = r.at, b = r.at = Math.min(r.L.length, a + 65536); r.buf.getChannelData(0).set(r.L.subarray(a, b), a); r.buf.getChannelData(1).set(r.R.subarray(a, b), a); if (b === r.L.length) r.L = r.R = null; },
+  play(id, at, off = 0) { const x = AUDIO.ctx, r = this.sec[id]; while (r.L) this.feed(r); // 還沒搬完就要播：一次搬完
+    if (!this.bus) { this.bus = x.createGain(); this.bus.connect(this.lp); } const s = x.createBufferSource(); s.buffer = r.buf; s.connect(this.bus); s.start(at, off); s.onended = () => { const i = this.live.indexOf(s); if (i >= 0) this.live.splice(i, 1); }; this.live.push(s); return r.bars * 240 / SONGS[this.key].bpm; },
+  tick() {
+    if (this.gen && this.on) { const t = performance.now(); do { const r = this.gen.next(); if (r.done) this.gen = null; else if (r.value) this.sec[r.value.id] = r.value; } while (this.gen && performance.now() - t < 4); } // 沒有 Worker 可用：每幀算一點點
+    const x = AUDIO.ctx; if (!AUDIO.on || !this.on || !this.key) return;
+    for (const id in this.sec) if (this.sec[id].L) { this.feed(this.sec[id]); break; }
+    if (!this.lp) { this.g = x.createGain(); this.g.gain.value = 0; this.g.connect(AUDIO.out); this.lp = x.createBiquadFilter(); this.lp.type = 'lowpass'; this.lp.Q.value = 0.5; this.lp.connect(this.g); }
+    const now = x.currentTime, st = GAME.state, p = GAME.player, down = !!(p && p.broken && !p.ai), idle = st === 'menu' || st === 'boot';
+    // 選單小聲一點、悶一點；比賽全開；輪胎尖叫時稍微讓開；拋錨時像隔著一道牆
+    this.g.gain.setTargetAtTime(GAME.muted ? 0 : this.vol * (idle ? 0.45 : down ? 0.6 : st === 'finish' ? 0.75 : 1 - 0.2 * (AUDIO.hot || 0)), now, GAME.muted ? 0.03 : 0.15); this.lp.frequency.setTargetAtTime(down ? 420 : idle ? 5000 : 19000, now, 0.2);
+    const song = SONGS[this.key], ord = song.order;
+    if (this.sync) { // 前奏：還沒算好就等；晚了就從中間切進去，主題出來的時間不變
+      if (!this.sec.intro) { if (st !== 'count') { this.sync = false; } return; } const len = this.sec.intro.bars * 240 / song.bpm, lead = st === 'count' ? GAME.count - 0.2 - len : 0; if (lead > 0.1) return;
+      this.sync = false; if (-lead < len) { this.play('intro', now + Math.max(0, lead), Math.max(0, -lead)); this.next = now + lead + len; } this.pos = 1;
+    }
+    if (!this.next) this.next = now + 0.05;
+    while (this.next < now + 6) { // 提早 6 秒排好，載入、切換場景時音樂才不會斷
+      let id = ord[this.pos - 1]; if (!this.sec[id]) { if (this.next > now + 0.5) break; id = ord.find(k => this.sec[k]); if (!id) { this.next = 0; break; } }
+      if (this.next < now) this.next = now + 0.03; this.next += this.play(id, this.next); this.pos = this.pos % ord.length + 1;
+    }
+  }
+};
+
 // ==== 99_main.js ====
 // ───────────────────────── 啟動與路線載入 ─────────────────────────
 const tick = () => new Promise(r => setTimeout(r, 0));
 let WORLD_READY = false;
 const prog = async (p, s) => { $('barI').style.width = p + '%'; $('loadTxt').textContent = s; await tick(); await tick(); };
 async function loadRoute(key) {
-  WORLD_READY = false; document.body.classList.remove('ready', 'show-menu', 'hud-on', 'show-result', 'show-pause');
+  WORLD_READY = false; MUSIC.leave(key); document.body.classList.remove('ready', 'show-menu', 'hud-on', 'show-result', 'show-pause');
   GAME.cars = []; GAME.player = null; GAME.state = 'boot';
   await prog(22, '測繪路線'); freeWorld(); RES.on = true;
   applyRoute(key);
@@ -6545,7 +6827,7 @@ async function loadRoute(key) {
   try { localStorage.setItem('r139_route', key); } catch (e) { }
   await progsReady(); // 第一次載入時等著色器編完
   CS.init = false; REN.forceFar = true; WORLD_READY = true;
-  showMenu(); document.body.classList.add('ready');
+  MUSIC.load(key); showMenu(); document.body.classList.add('ready');
 }
 // ───────── 流暢度管理 ─────────
 // 目標每秒 60 張。每半秒看一次平均每張花的時間：
@@ -6641,7 +6923,7 @@ async function boot() {
   }
   requestAnimationFrame(frame);
   // 除錯介面（可傳送車子、改物理等）只在本機開發（localhost）或網址加 #debug 時開放，正式網站上不暴露
-  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.hash === '#debug') window.G = { PACE, HAZ, launch: launchCar, spinOil: startSpin, hit: registerHit, FX, PROPS, sim: (n, dt) => { for (let i = 0; i < n; i++) stepGame(dt || 1 / 60); }, GAME, REN, CAM, TR, VEG, INP, SKY, begin: beginRace, place: placeOnTrack, tod: setTimeOfDay, quality: k => { setQuality(k); }, NET, netHandle, loadRoute, route: () => ROUTE, groundY };
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) || location.hash === '#debug') window.G = { PACE, AUDIO, MUSIC, HAZ, launch: launchCar, spinOil: startSpin, hit: registerHit, FX, PROPS, sim: (n, dt) => { for (let i = 0; i < n; i++) stepGame(dt || 1 / 60); }, GAME, REN, CAM, TR, VEG, INP, SKY, begin: beginRace, place: placeOnTrack, tod: setTimeOfDay, quality: k => { setQuality(k); }, NET, netHandle, loadRoute, route: () => ROUTE, groundY };
 }
 // 車款介紹卡：pinned＝展示間停妥後顯示（滑鼠移開不會消失）
 const CARD = { i: -1, pinned: false };
@@ -6696,9 +6978,12 @@ function setupUI(canvas, qk) {
   const rp = $('rpm'); for (let i = 0; i < 18; i++) rp.appendChild(document.createElement('i'));
   $('go').onclick = goPressed; $('bAgain').onclick = () => { if (GAME.online) showMenu(); else beginRace(); };
   $('mpJoin').onclick = () => netConnect(); try { $('mpName').value = localStorage.getItem('r139_name') || ''; } catch (e) { } $('bMenu1').onclick = showMenu; $('bMenu2').onclick = showMenu; $('bResume').onclick = togglePause;
+  seg('sMusic', v => MUSIC.set(v === '1')); MUSIC.setup(); $('bMus').onclick = $('bMus2').onclick = () => MUSIC.set(!MUSIC.on);
+  for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(ev, () => AUDIO.wake(true), { capture: true, passive: true });
+  $('h-top').addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); }); // 焦點不留在按鈕上，空白鍵（手煞車）、Enter 才不會又按到它
   $('bCam').onclick = cycleCam; $('bReset').onclick = resetCar; $('bPause').onclick = togglePause;
   window.addEventListener('keydown', e => { if (e.target && e.target.tagName === 'INPUT') return; if (e.repeat) { if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault(); return; } INP.keys[e.code] = true;
-    if (e.code === 'KeyC') cycleCam(); else if (e.code === 'KeyR') resetCar(); else if (e.code === 'KeyP' || e.code === 'Escape') togglePause(); else if (e.code === 'KeyM') { GAME.muted = !GAME.muted; toast(GAME.muted ? '靜音' : '聲音開啟'); } else if (e.code === 'KeyH') { GAME.hud = !GAME.hud; }
+    if (e.code === 'KeyC') cycleCam(); else if (e.code === 'KeyR') resetCar(); else if (e.code === 'KeyP' || e.code === 'Escape') togglePause(); else if (e.code === 'KeyM') { GAME.muted = !GAME.muted; toast(GAME.muted ? '靜音' : '聲音開啟'); } else if (e.code === 'KeyN') MUSIC.set(!MUSIC.on); else if (e.code === 'KeyH') { GAME.hud = !GAME.hud; }
     else if (e.code === 'Enter' && document.body.classList.contains('show-menu')) goPressed();
     if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault(); });
   window.addEventListener('keyup', e => { INP.keys[e.code] = false; });
@@ -6727,7 +7012,7 @@ function setupUI(canvas, qk) {
   document.addEventListener('dblclick', e => e.preventDefault());
   // 萬一已經被放大（例如輸入欄位聚焦），縮放比例不是 1 時自動復原
   if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { if (window.visualViewport.scale > 1.01) { const m = document.querySelector('meta[name=viewport]'); if (m) { m.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'); window.scrollTo(0, 0); } } });
-  document.addEventListener('visibilitychange', () => { if (document.hidden && GAME.state === 'racing' && !GAME.paused && GAME.mode !== 'cruise') togglePause(); else if (!document.hidden && REN.touch && (GAME.state === 'racing' || GAME.state === 'count')) keepAwake(true); }); // 切回來時重新要求螢幕不休眠（切走時系統會自動放開）
+  document.addEventListener('visibilitychange', () => { if (document.hidden) AUDIO.sleep(); else AUDIO.wake(); if (document.hidden && GAME.state === 'racing' && !GAME.paused && GAME.mode !== 'cruise') togglePause(); else if (!document.hidden && REN.touch && (GAME.state === 'racing' || GAME.state === 'count')) keepAwake(true); }); // 切回來時重新要求螢幕不休眠（切走時系統會自動放開）
   // 全螢幕：Android／iPad 用全螢幕 API（並嘗試鎖橫向）；iPhone 的 Safari 沒有這個功能，改顯示「加入主畫面」說明
   { const de = document.documentElement, rf = de.requestFullscreen || de.webkitRequestFullscreen, bf = $('bFull'), ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     if (rf) { bf.hidden = false; bf.onclick = async () => { try { if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else { await rf.call(de); try { await screen.orientation.lock('landscape'); } catch (e) { } } } catch (e) { } }; }
