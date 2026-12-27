@@ -35,7 +35,8 @@ function carSurface(sp) {
   for (let i = 1; i < X.length; i++) L.push(L[i - 1] + Math.hypot(X[i] - X[i - 1], Z[i] - Z[i - 1]));
   const N = X.length, A = L[N - 1], nm = [];
   for (let i = 0; i < N; i++) { const tx = i === 0 ? 1 : i === N - 1 ? -1 : X[i + 1] - X[i - 1], tz = i === 0 || i === N - 1 ? 0 : Z[i + 1] - Z[i - 1], l = Math.hypot(tx, tz); nm.push([-tz / l, tx / l]); }
-  const out = a => { a = clamp(a, 0, A); let lo = 0, hi = N - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (L[m] <= a) lo = m; else hi = m; } const u = (a - L[lo]) / (L[hi] - L[lo]); const nx = lerp(nm[lo][0], nm[hi][0], u), nz = lerp(nm[lo][1], nm[hi][1], u), l = Math.hypot(nx, nz); return [lerp(X[lo], X[hi], u), lerp(Z[lo], Z[hi], u), nx / l, nz / l]; };
+  const segOf = a => { let lo = 0, hi = N - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (L[m] <= a) lo = m; else hi = m; } return lo; };
+  const out = a => { a = clamp(a, 0, A); const lo = segOf(a), hi = lo + 1, u = (a - L[lo]) / (L[hi] - L[lo]); const nx = lerp(nm[lo][0], nm[hi][0], u), nz = lerp(nm[lo][1], nm[hi][1], u), l = Math.hypot(nx, nz); return [lerp(X[lo], X[hi], u), lerp(Z[lo], Z[hi], u), nx / l, nz / l]; };
   const cT = monoCurve(D.top || CAR_TOPY), cC = monoCurve(D.crease || CAR_CREASE), cD = monoCurve(D.deck || CAR_DECK), yT = z => cT(inv(z)), yC = z => cC(inv(z)), yD = z => cD(inv(z)), ys = D.sill || 0.15, lip = D.lip || 0, fit = (P, yE) => P.map(([o, y]) => [o, y + (yE - P[11][1]) * smooth(0.42, P[11][1], y)]), F = fit(D.front || CAR_FRONT, cD(inv(zfr - 0.18)) - 0.002), R = fit(D.rear || CAR_REAR, cD(inv(0.105 - zrr)) - 0.002 + lip), fl = D.flare === undefined ? 0.03 : D.flare, dome = D.dome === undefined ? 0.013 : D.dome, hip = D.hip === undefined ? 0.02 : D.hip;
   const side = z => { const t = yT(z), c = yC(z); return [[-0.42, ys + 0.02], [-0.1, ys], [-0.03, ys + 0.012], [-0.02, ys + 0.06], [-0.043, lerp(ys, c, 0.36)], [-0.04, lerp(ys, c, 0.62)], [-0.007, c - 0.04], [0.002, c], [-0.015, lerp(c, t, 0.38)], [-0.037, lerp(c, t, 0.72)], [-0.068, t - 0.018], [-0.115, t]]; };
   const cache = new Map();
@@ -43,7 +44,10 @@ function carSurface(sp) {
   const at = (a, v) => {
     const { o, C, ws, wr } = prof(a), f = Math.min(1, v) * 11, k = Math.min(10, Math.floor(f)), u = f - k, p0 = C[Math.max(0, k - 1)], p1 = C[k], p2 = C[k + 1], p3 = C[Math.min(11, k + 2)];
     let off = crv(p0[0], p1[0], p2[0], p3[0], u); const y = crv(p0[1], p1[1], p2[1], p3[1], u);
-    const dz = Math.abs(o[1]) - zw, rr = Math.hypot(dz > 0 ? dz * 0.55 : dz, (y - CARGEO.wr) * (y < CARGEO.wr ? 0.6 : 1)); off += fl * (dz > 0 ? 1 - (1 - ws) * smooth(0.36, 0.62, dz) : ws) * (1 - smooth(0.38, 0.62, rr)) + hip * Math.exp(-(((o[1] + zw) / 0.62) ** 2)) * smooth(0.5, 0.82, y) * ws;
+    const dz = Math.abs(o[1]) - zw, dk = dz > 0 ? dz * 0.55 : dz; let ex = 0;
+    if (Math.abs(dk) < 0.62) ex = fl * (dz > 0 ? 1 - (1 - ws) * smooth(0.36, 0.62, dz) : ws) * (1 - smooth(0.38, 0.62, Math.hypot(dk, (y - CARGEO.wr) * (y < CARGEO.wr ? 0.6 : 1)))); // 輪拱外擴
+    if (ws > 0 && y > 0.5) ex += hip * Math.exp(-(((o[1] + zw) / 0.62) ** 2)) * smooth(0.5, 0.82, y) * ws; // 後葉子板隆起
+    off += ex;
     let x = o[0] + o[2] * off, z = o[1] + o[3] * off;
     if (v <= 1) return [x, y, z];
     const q = v - 1, xq = x * (1 - q), w = smooth(0, 0.25, x), zi = inv(z), x0 = lerp(0.52, 0.34, sat((zi - 0.9) / 1.2));
@@ -54,10 +58,10 @@ function carSurface(sp) {
   const nrm = (a, v) => { const e = 0.004, p = at(Math.max(0, a - e), v), q = at(Math.min(A, a + e), v), r = at(a, Math.max(0, v - e)), s = at(a, Math.min(2, v + e)); const ax = q[0] - p[0], ay = q[1] - p[1], az = q[2] - p[2], bx = s[0] - r[0], by = s[1] - r[1], bz = s[2] - r[2]; let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz); if (l < 1e-10) return [0, S0.flip || 1, 0]; return [nx / l, ny / l, nz / l]; };
   if (nrm(A / 2, 0.55)[0] < 0) { const f = nrm; S0.flip = -1; } else S0.flip = 1;
   const sgn = S0.flip, nr = (a, v) => { const n = nrm(a, v); return [n[0] * sgn, n[1] * sgn, n[2] * sgn]; };
-  const vOfY = (a, y) => { let lo = 0.12, hi = 1; for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2; if (at(a, m)[1] < y) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const vOfY = (a, y) => { const { C } = prof(a); let lo = 0.12, hi = 1; for (let i = 0; i < 18; i++) { const m = (lo + hi) / 2, f = m * 11, k = Math.min(10, Math.floor(f)); if (crv(C[Math.max(0, k - 1)][1], C[k][1], C[k + 1][1], C[Math.min(11, k + 2)][1], f - k) < y) lo = m; else hi = m; } return (lo + hi) / 2; }; // 只算高度，不必算整個表面點
   // (a, 高度) → 表面點；a<0 或 a>A 為鏡射側；flip＝右側
   const pt = (a, y, off = 0, flip = 1) => { let m = flip; if (a < 0) { a = -a; m = -m; } else if (a > A) { a = 2 * A - a; m = -m; } const v = vOfY(a, y), p = at(a, v), n = nr(a, v); return { p: [(p[0] + n[0] * off) * m, p[1] + n[1] * off, p[2] + n[2] * off], n: [n[0] * m, n[1], n[2]] }; };
-  const aOfZ = z => { let lo = 0.6, hi = A - 0.6; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (out(m)[1] > z) lo = m; else hi = m; } return (lo + hi) / 2; };
+  const aOfZ = z => { let lo = 0.6, hi = A - 0.6; for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2, k = segOf(m); if (lerp(Z[k], Z[k + 1], (m - L[k]) / (L[k + 1] - L[k])) > z) lo = m; else hi = m; } return (lo + hi) / 2; };
   const edge = z => { const p = at(aOfZ(z), 1); return [p[0], p[1]]; }; // 葉子板頂緣（車艙底邊）
   return { sp, D, A, at, nr, pt, out, aOfZ, edge, yT, yD, fwd, inv, zw, zf: zfr, zr: zrr };
 }
@@ -72,15 +76,19 @@ function carCabin(S) {
   const LL = L[L.length - 1], line = t => { const l = clamp(t, 0, 1) * LL; let i = 0; while (i < L.length - 2 && L[i + 1] < l) i++; const u = (l - L[i]) / (L[i + 1] - L[i]); return [lerp(z[i], z[i + 1], u), lerp(y[i], y[i + 1], u)]; };
   const Hm = Math.max(...y), rail = D.rail || 0.6, bow = monoCurve([[sp.cabR, -0.09], [sp.roofR, -0.045], [(sp.roofF + sp.roofR) / 2, 0], [sp.roofF, 0.07], [sp.cabF, 0.16]]);
   // t：0..1 沿屋頂線；c：0..1 側窗面、1..2 轉角、2..3 頂面
-  const at = (t, c) => {
+  const rows = new Map(), row = t => { // 同一個斷面會用到上百次，只算一次
+    let r = rows.get(t); if (r) return r;
     const [zs, yR] = line(t), e = S.edge(zs), yb = e[1] - 0.006, wb = e[0] + 0.004, Hx = Hm - yb, H = Math.max(0, yR - yb), kH = sat(H / 0.3);
-    const sx = yy => { const q = (yy - yb) / Hx; return lerp(wb, rail, q) + 0.05 * q * (1 - q); };
-    const cr = lerp(0.012, 0.036, kH), rc = 0.05, yr = Math.max(yb, yR - cr - rc * 0.75), xr = sx(yR - cr), ty = x => yR - cr * (x / xr) * (x / xr);
+    const sx = yy => { const q = (yy - yb) / Hx; return lerp(wb, rail, q) + 0.05 * q * (1 - q); }, cr = lerp(0.012, 0.036, kH);
+    rows.set(t, r = { zs, yR, yb, sx, cr, yr: Math.max(yb, yR - cr - 0.05 * 0.75), xr: sx(yR - cr), bw: bow(zs), sH: sat(H / 0.03) }); return r;
+  };
+  const at = (t, c) => {
+    const { zs, yR, yb, sx, cr, yr, xr, bw, sH } = row(t), rc = 0.05, ty = x => yR - cr * (x / xr) * (x / xr);
     let x, yy, hb, hp = -1, q;
     if (c <= 1) { yy = lerp(yb, yr, c); x = sx(yy); hb = yy - yb; hp = yr - yy; q = 1.5; }
     else if (c <= 2) { const u = c - 1, p0 = [sx(yr), yr], p1 = [xr - 0.004, ty(xr) - 0.002], p2 = [xr - rc * 1.15, ty(xr - rc * 1.15)]; x = lerp(lerp(p0[0], p1[0], u), lerp(p1[0], p2[0], u), u); yy = lerp(lerp(p0[1], p1[1], u), lerp(p1[1], p2[1], u), u); q = lerp(1.2, 1 - rc * 1.15 / xr, Math.min(1, u * 1.5)); hb = yy - yb; }
     else { const u = c - 2; x = (xr - rc * 1.15) * (1 - u); yy = ty(x); q = x / xr; hb = yy - yb; }
-    const bx = Math.min(1, x / xr), zz = zs + bow(zs) * (1 - bx * bx) * sat(H / 0.03);
+    const bx = Math.min(1, x / xr), zz = zs + bw * (1 - bx * bx) * sH;
     return { p: [x, yy, zz], e: [hb, hp, q, zs] };
   };
   const nr = (t, c) => { const e = 0.004, p = at(Math.max(0, t - e), c).p, q = at(Math.min(1, t + e), c).p, r = at(t, Math.max(0, c - e * 4)).p, s = at(t, Math.min(3, c + e * 4)).p; const ax = q[0] - p[0], ay = q[1] - p[1], az = q[2] - p[2], bx = s[0] - r[0], by = s[1] - r[1], bz = s[2] - r[2]; let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz) || 1; return [nx / l, ny / l, nz / l]; };
@@ -91,32 +99,33 @@ function carCabin(S) {
 
 // 車身網格（下半身＋車艙），左右鏡射；lod＝0 精細、1 粗略（遠車與陰影）
 function buildCarBody(S, C, lod) {
-  const pos = [], nrm = [], uv = [], ext = [], idx = [], cabI = [], sp = S.sp; let out = idx; // 車室的三角形排在最後：玻璃那一層只要重畫車室
-  const cell = (a, b, c, d) => { for (const [i, j, k] of [[a, b, c], [a, c, d]]) { const ux = pos[j * 3] - pos[i * 3], uy = pos[j * 3 + 1] - pos[i * 3 + 1], uz = pos[j * 3 + 2] - pos[i * 3 + 2], vx = pos[k * 3] - pos[i * 3], vy = pos[k * 3 + 1] - pos[i * 3 + 1], vz = pos[k * 3 + 2] - pos[i * 3 + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (Math.hypot(nx, ny, nz) < 1e-9) continue; const s = nx * (nrm[i * 3] + nrm[j * 3] + nrm[k * 3]) + ny * (nrm[i * 3 + 1] + nrm[j * 3 + 1] + nrm[k * 3 + 1]) + nz * (nrm[i * 3 + 2] + nrm[j * 3 + 2] + nrm[k * 3 + 2]); if (s >= 0) out.push(i, j, k); else out.push(i, k, j); } };
   // lod：0 近看、2 十公尺外、1 遠處與影子
-  const NA = [140, 46, 84][lod], VS = []; { const n1 = [32, 11, 20][lod], n2 = [14, 4, 8][lod]; for (let j = 0; j <= n1; j++) VS.push(0.04 + 0.96 * j / n1); for (let j = 1; j <= n2; j++) VS.push(1 + j / n2); }
+  const NA = [140, 46, 84][lod], VS = [], sp = S.sp; { const n1 = [32, 11, 20][lod], n2 = [14, 4, 8][lod]; for (let j = 0; j <= n1; j++) VS.push(0.04 + 0.96 * j / n1); for (let j = 1; j <= n2; j++) VS.push(1 + j / n2); }
   const NU = [64, 22, 40][lod], CS = lod === 1 ? [0, 0.5, 1, 1.5, 2, 2.5, 3] : lod === 2 ? [0, 0.2, 0.45, 0.7, 1, 1.35, 1.7, 2, 2.2, 2.45, 2.7, 3] : [0, 0.12, 0.25, 0.4, 0.55, 0.7, 0.85, 1, 1.2, 1.4, 1.6, 1.8, 2, 2.12, 2.25, 2.4, 2.55, 2.7, 2.85, 3];
-  const low = [], cab = [];
-  for (let i = 0; i <= NA; i++) for (const v of VS) { const a = S.A * i / NA, p = S.at(a, v), n = S.nr(a, v); if (i === 0 || i === NA || v >= 1.999) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } low.push([p, n, a, v]); }
-  for (let i = 0; i <= NU; i++) for (const c of CS) { const t = i / NU, g = C.at(t, c), n = C.nr(t, c); if (c >= 2.999) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } cab.push([g.p, n, g.e]); }
-  for (const sx of [1, -1]) {
-    let b = pos.length / 3; const V = VS.length;
-    for (const [p, n, a, v] of low) { pos.push(p[0] * sx, p[1], p[2]); nrm.push(n[0] * sx, n[1], n[2]); uv.push(a, v, 0); ext.push(0, 0, 0, 0); }
-    for (let i = 0; i < NA; i++) for (let j = 0; j < V - 1; j++) { const z0 = low[i * V + j][0][2], z1 = low[(i + 1) * V + j][0][2]; if (VS[j] >= 0.999 && z0 < sp.cabF - 0.01 && z1 > sp.cabR + 0.01) continue; cell(b + i * V + j, b + (i + 1) * V + j, b + (i + 1) * V + j + 1, b + i * V + j + 1); }
-    b = pos.length / 3; const M = CS.length;
-    for (const [p, n, e] of cab) { pos.push(p[0] * sx, p[1], p[2]); nrm.push(n[0] * sx, n[1], n[2]); uv.push(0, 0, 1); ext.push(e[0], e[1], e[2], e[3]); }
-    out = cabI; for (let i = 0; i < NU; i++) for (let j = 0; j < M - 1; j++) cell(b + i * M + j, b + (i + 1) * M + j, b + (i + 1) * M + j + 1, b + i * M + j + 1); out = idx;
-  }
-  const cab0 = idx.length; for (const k of cabI) idx.push(k);
-  const m = mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: new Float32Array(uv), size: 3 }, { loc: 4, data: new Float32Array(ext), size: 4 }], new Uint16Array(idx));
-  m.cab0 = cab0; if (lod) m.geo = { p: pos, nv: pos.length / 3, i: idx, ni: idx.length }; return m;
+  const V = VS.length, M = CS.length, nl = (NA + 1) * V, half = nl + (NU + 1) * M, nv = half * 2, pos = new Float64Array(nv * 3), nrm = new Float64Array(nv * 3), uv = new Float32Array(nv * 3), ext = new Float32Array(nv * 4);
+  let o = 0;
+  const put = (p, n, mid) => { if (mid) { n[0] = 0; const l = Math.hypot(n[1], n[2]) || 1; n[1] /= l; n[2] /= l; } pos[o * 3] = p[0]; pos[o * 3 + 1] = p[1]; pos[o * 3 + 2] = p[2]; nrm[o * 3] = n[0]; nrm[o * 3 + 1] = n[1]; nrm[o * 3 + 2] = n[2]; };
+  for (let i = 0; i <= NA; i++) for (const v of VS) { const a = S.A * i / NA; put(S.at(a, v), S.nr(a, v), i === 0 || i === NA || v >= 1.999); uv[o * 3] = a; uv[o * 3 + 1] = v; o++; }
+  for (let i = 0; i <= NU; i++) for (const c of CS) { const t = i / NU, g = C.at(t, c); put(g.p, C.nr(t, c), c >= 2.999); uv[o * 3 + 2] = 1; ext.set(g.e, o * 4); o++; }
+  for (let k = 0, q = half * 3; k < half * 3; k += 3, q += 3) { pos[q] = -pos[k]; pos[q + 1] = pos[k + 1]; pos[q + 2] = pos[k + 2]; nrm[q] = -nrm[k]; nrm[q + 1] = nrm[k + 1]; nrm[q + 2] = nrm[k + 2]; } // 另一側鏡射
+  uv.copyWithin(half * 3, 0, half * 3); ext.copyWithin(half * 4, 0, half * 4);
+  const idx = new Uint16Array((NA * (V - 1) + NU * (M - 1)) * 12); let ni = 0;
+  const tri = (i, j, k) => { i *= 3; j *= 3; k *= 3; const ux = pos[j] - pos[i], uy = pos[j + 1] - pos[i + 1], uz = pos[j + 2] - pos[i + 2], vx = pos[k] - pos[i], vy = pos[k + 1] - pos[i + 1], vz = pos[k + 2] - pos[i + 2], nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (Math.hypot(nx, ny, nz) < 1e-9) return; const s = nx * (nrm[i] + nrm[j] + nrm[k]) + ny * (nrm[i + 1] + nrm[j + 1] + nrm[k + 1]) + nz * (nrm[i + 2] + nrm[j + 2] + nrm[k + 2]);
+    idx[ni] = i / 3; idx[ni + 1] = (s >= 0 ? j : k) / 3; idx[ni + 2] = (s >= 0 ? k : j) / 3; ni += 3; };
+  const cell = (a, w) => { tri(a, a + w, a + w + 1); tri(a, a + w + 1, a + 1); };
+  for (const b of [0, half]) for (let i = 0; i < NA; i++) for (let j = 0; j < V - 1; j++) { if (VS[j] >= 0.999 && pos[(i * V + j) * 3 + 2] < sp.cabF - 0.01 && pos[((i + 1) * V + j) * 3 + 2] > sp.cabR + 0.01) continue; cell(b + i * V + j, V); }
+  const cab0 = ni; for (const b of [nl, half + nl]) for (let i = 0; i < NU; i++) for (let j = 0; j < M - 1; j++) cell(b + i * M + j, M); // 車室的三角形排在最後：玻璃那一層只要重畫車室
+  const m = mkVAO([{ loc: 0, data: new Float32Array(pos), size: 3 }, { loc: 1, data: new Float32Array(nrm), size: 3 }, { loc: 2, data: uv, size: 3 }, { loc: 4, data: ext, size: 4 }], idx.slice(0, ni));
+  m.cab0 = cab0; if (lod) m.geo = { p: pos, nv, i: idx, ni }; return m;
 }
 // 影子專用：車身、尾翼、四個輪子合成一個只有位置的網格，一台車一次畫完
 function carShadowMesh(body, wing, zw, wid) {
-  const P = [], I = [], add = (g, f) => { const b = P.length / 3; for (let k = 0; k < g.nv * 3; k += 3) P.push(...f(g.p[k], g.p[k + 1], g.p[k + 2])); for (let k = 0; k < g.ni; k++) I.push(g.i[k] + b); };
-  for (const g of [body.geo, wing]) add(g, (x, y, z) => [x, y, z]);
-  for (const sz of [1, -1]) for (const sx of [1, -1]) add(CARM.wheelLow.geo, (x, y, z) => [sx * (CARGEO.track * wid + x), y + CARGEO.wr, sz * zw + sx * z]);
-  body.geo = null; return mkVAO([{ loc: 0, data: new Float32Array(P), size: 3 }], P.length / 3 < 65536 ? new Uint16Array(I) : new Uint32Array(I));
+  const wh = CARM.wheelLow.geo, nv = body.geo.nv + wing.nv + wh.nv * 4, P = new Float32Array(nv * 3), I = new (nv < 65536 ? Uint16Array : Uint32Array)(body.geo.ni + wing.ni + wh.ni * 4); let q = 0, e = 0;
+  const tris = g => { for (let i = 0; i < g.ni; i++) I[e++] = g.i[i] + q / 3; };
+  for (const g of [body.geo, wing]) { tris(g); P.set(g.p.subarray(0, g.nv * 3), q); q += g.nv * 3; }
+  for (const sz of [1, -1]) for (const sx of [1, -1]) { tris(wh); for (let i = 0; i < wh.nv * 3; i += 3, q += 3) { P[q] = sx * (CARGEO.track * wid + wh.p[i]); P[q + 1] = wh.p[i + 1] + CARGEO.wr; P[q + 2] = sz * zw + sx * wh.p[i + 2]; } }
+  body.geo = null; return mkVAO([{ loc: 0, data: P, size: 3 }], I);
 }
 
 // ── 貼著車身的零件工具 ──

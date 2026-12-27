@@ -10,7 +10,8 @@
 <meta name="apple-mobile-web-app-title" content="139 房車賽">
 <meta name="format-detection" content="telephone=no">
 <title>139 稜線房車賽</title>
-<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700;800&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='3' y='3' width='58' height='58' rx='13' fill='%23fff' stroke='%23111' stroke-width='6'/%3E%3Ctext x='32' y='42' font-family='Arial Narrow,Arial,sans-serif' font-weight='800' font-size='27' text-anchor='middle' fill='%23111'%3E139%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <style>
 :root{ /* 版面：台灣公路標誌語彙——綠底指示牌、白底縣道盾牌、黃色標線 */
   --sign:#0b6b3a; --sign-deep:#084a29; --line:#f6c40e; --asphalt:#101214; --paper:#f2f1ea; --soil:#b5482a; --mute:#9aa39c;
@@ -91,7 +92,7 @@ body.hud-on #h-sign{display:flex}
 #rpm i{width:9px;height:16px;background:rgba(255,255,255,.2);transform:skewX(-12deg)}
 #rpm i.on{background:var(--paper)}#rpm i.on.y{background:var(--line)}#rpm i.on.r{background:#e2341d}
 #h-prog{left:0;right:0;bottom:0;height:5px;background:rgba(0,0,0,.45)}
-#prog{height:100%;width:0;background:var(--line)}
+#prog{height:100%;transform:scaleX(0);transform-origin:0 50%;background:var(--line)}
 #toast{position:absolute;left:50%;bottom:86px;transform:translateX(-50%);background:rgba(8,12,10,.82);border-left:4px solid var(--line);padding:8px 14px;font-size:14px;font-weight:700;opacity:0;transition:opacity .25s;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1}
 #wrong{position:absolute;left:50%;top:32%;transform:translateX(-50%);background:#d6221f;color:#fff;font-weight:900;font-size:22px;padding:8px 18px;border-radius:6px;display:none;letter-spacing:.2em}
@@ -125,7 +126,7 @@ body.touch.hud-on #steer{display:block}
 #knob{position:absolute;left:50%;bottom:54px;width:64px;height:64px;margin-left:-32px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(10,14,12,.4);pointer-events:none}
 #knob.on{background:rgba(246,196,14,.55);border-color:var(--line)}
 /* 連線對戰：對手姓名標籤（跟著車子移動）與即時排名 */
-#tags{position:absolute;inset:0;overflow:hidden;pointer-events:none;display:none}
+#tags{position:absolute;inset:0;overflow:hidden;pointer-events:none;display:none;z-index:0} /* 排在所有儀表之前＋z-index:0：名牌的前後順序只留在這一層裡，不會蓋住時速、紅綠燈、暫停和成績視窗 */
 body.rank-on #tags{display:block}
 .tag{position:absolute;left:0;top:0;white-space:nowrap;font-size:13px;font-weight:800;letter-spacing:.03em;color:#fff;padding:3px 8px 3px 6px;border-radius:6px;background:rgba(8,14,10,.62);border-left:4px solid var(--c,#f6c40e);text-shadow:0 1px 3px #000;transform-origin:50% 100%;will-change:transform,opacity}
 .tag small{font-size:10px;font-weight:600;opacity:.7;margin-left:5px}
@@ -146,6 +147,7 @@ body.broken #rank{opacity:.6}
 #rankList li.bot .nm{opacity:.78;font-weight:600}
 #rankList li.done .st{opacity:1;color:#9fe3a8}
 #rankList li.me.done .st{color:#14501d}
+@media (max-height:460px){ #lights{top:72px;padding:9px 16px} } /* 手機橫放：紅綠燈往上移，不要壓住前車和名牌 */
 @media (max-width:760px),(max-height:460px){ #rank{top:176px;width:136px;padding:4px;--rh:19px} #rankList li{font-size:11px;gap:4px;padding:0 4px} #rank b{display:none} .tag{font-size:11px;padding:2px 6px 2px 5px} }
 #brk{position:absolute;left:50%;bottom:26%;transform:translateX(-50%);background:#d6221f;color:#fff;font-weight:900;font-size:17px;padding:4px 14px;border-radius:5px;letter-spacing:.3em;display:none;pointer-events:none}
 #brk.on{display:block}
@@ -188,17 +190,24 @@ body:not(.showroom) #ccBack{display:none}
 #go{position:sticky;bottom:0;box-shadow:0 0 0 8px rgba(8,20,13,.9)}
 #h-top{right:140px;top:12px;pointer-events:auto;gap:6px}
 body.hud-on #h-top{display:flex}
-#h-top button{width:38px;height:38px;border-radius:6px;background:rgba(10,14,12,.6);border:1.5px solid rgba(255,255,255,.4);font-size:13px;font-weight:900}
+#h-top button{width:38px;height:38px;border-radius:6px;background:rgba(10,14,12,.6);border:1.5px solid rgba(255,255,255,.4);font-size:13px;line-height:1.2;font-weight:900}
 #bMus[aria-pressed=false],#bMus2[aria-pressed=false]{opacity:.62;text-decoration:line-through}
 @media (max-width:760px),(max-height:460px){ #remain{font-size:19px} #remainL{margin-top:4px;font-size:10px} #dmg span{display:none} #dmgBar i{width:6px;height:9px} #h-dash{bottom:auto;top:64px;right:12px} #spd{font-size:52px!important} #rpm i{width:6px;height:11px} #gear{width:32px;height:38px;font-size:28px} #h-mini{display:none!important} #h-top{right:10px;top:auto;bottom:calc(100% - 56px)} #h-sign{top:8px} #h-sign .k{font-size:18px} }
 @media (max-width:640px) and (orientation:portrait){ #h-dash{top:112px} } /* 手機直式：「視角／復位／暫停」在 top:64px，車況與時速往下挪，不要重疊 */
 @media (max-width:640px){ #h-sign .k,#secSub{display:none} #spd{font-size:60px} #h-pos #pos{font-size:44px} #h-pos #time{font-size:22px} h1{font-size:26px} #h-mini{display:none!important} #h-top{right:10px;top:64px} }
+/* 平板直式：路牌比較寬，四個按鈕往下移一排，不要壓到里程 */
+@media (min-width:761px) and (max-width:940px) and (min-height:461px){ #h-top{top:78px} }
+/* 手機橫放、瀏覽器網址列還在時畫面很矮（iPhone 不能全螢幕）：煞車、油門剛好讓出時速的位置，排名榜縮小到八個人都看得到；一般高度不變 */
+@media (max-height:460px){ #h-top{top:auto} #tcR{bottom:clamp(8px,calc(100% - 262px),118px)} body:not(.autothr) #tcR{bottom:clamp(8px,calc(100% - 302px),118px)} }
+@media (max-height:338px){ #rank{top:162px;--rh:16px} #rankList li{font-size:10px} }
+@media (max-height:299px){ #remainL{display:none} #rank{top:calc(100% - 140px)} }
 @media (prefers-reduced-motion:reduce){ #bar i,#toast{transition:none} }
 </style>
 </head>
 <body>
 <canvas id="gl"></canvas>
 
+<div id="tags" aria-hidden="true"></div>
 <div class="hud" id="h-pos"><span id="pos">1</span><span id="posN">/ 8</span><span id="time">00:00.00</span><span id="remainL">剩餘路程</span><span id="remain">—</span></div>
 <div class="hud" id="h-sign"><span class="shield">139</span><div><div id="secName"></div><div id="secSub"></div></div><div class="k"><span id="kpost">0.0K</span><span id="alt"></span></div></div>
 <div class="hud" id="h-mini"><canvas id="mini" width="120" height="250"></canvas></div>
@@ -207,7 +216,6 @@ body.hud-on #h-top{display:flex}
 <div class="hud" id="h-prog"><div id="prog"></div></div>
 <div id="lights"><i></i><i></i><i></i></div>
 <div id="wrong">逆向</div>
-<div id="tags" aria-hidden="true"></div>
 <div id="rank" aria-label="即時排名"><b>即時排名</b><ol id="rankList"></ol></div>
 <div id="brk">煞車</div>
 <div id="toast" role="status"></div>

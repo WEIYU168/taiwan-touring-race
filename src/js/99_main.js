@@ -2,17 +2,22 @@
 const tick = () => new Promise(r => setTimeout(r, 0));
 let WORLD_READY = false;
 const prog = async (p, s) => { $('barI').style.width = p + '%'; $('loadTxt').textContent = s; await tick(); await tick(); };
+// 數字字型（儀表、車號、車牌）只有幾十 KB，載入時不擋畫面，還沒到之前先用系統字型。中文一律用系統內建字型：線上中文字型要多下載 1.6 MB，各系統內建的已經夠好
+function loadNumFont() {
+  const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@700;800&display=swap';
+  l.onload = () => { document.fonts.load('800 40px "Saira Condensed"').catch(() => { }); }; document.head.append(l); // 先要 800：車號畫在貼圖上，畫的當下字型要到
+}
 async function loadRoute(key) {
   WORLD_READY = false; MUSIC.leave(key); document.body.classList.remove('ready', 'show-menu', 'hud-on', 'show-result', 'show-pause');
   GAME.cars = []; GAME.player = null; GAME.state = 'boot';
-  await prog(22, '測繪路線'); freeWorld(); RES.on = true;
+  await prog(42, '測繪路線'); freeWorld(); RES.on = true;
   applyRoute(key);
   buildTrack(); planHazards(); buildTerrainData(); prepareJunctions(); planProps();
-  await prog(46, '堆疊地形與海岸');
+  await prog(56, '堆疊地形與海岸');
   buildTerrainMeshes(); buildRoad();
-  await prog(64, '種下沿線植被');
+  await prog(70, '種下沿線植被');
   placeVegetation();
-  await prog(84, '豎立地標、護欄與標誌');
+  await prog(78, '豎立地標、護欄與標誌');
   buildProps(); buildHazards(); RES.on = false;
   await prog(96, '暖車');
   buildMinimap();
@@ -84,10 +89,11 @@ function tierDown(avg, lo) {
 async function boot() {
   const canvas = $('gl');
   if (!initGL(canvas)) { $('loadTxt').textContent = '此瀏覽器不支援 WebGL2，請改用新版 Chrome、Edge、Firefox 或 Safari。'; return; }
-  startPrograms(); await prog(5, '調製天空與材質');
-  initRender(); initSky();
-  buildNoiseTex(); buildGroundTex(); buildLeafTex(); buildPropTex(); buildDecalTex();
-  await prog(14, '組裝房車與樹種');
+  loadNumFont(); startPrograms(); await prog(4, '調製天空與材質');
+  initRender(); initSky(); buildNoiseTex(); buildGroundTex();
+  await prog(14, '描繪枝葉與招牌');
+  buildLeafTex(); buildPropTex(); buildDecalTex();
+  await prog(27, '組裝房車與樹種');
   buildVegMeshes(); buildCarMeshes(); buildHeartMesh(); initFX();
   SCENE.opaque.push(drawCars, drawProps, drawHazards, drawVegMain); SCENE.shadow.push(drawPropsShadow, drawHazardsShadow, drawVegShadow); SCENE.moving.push(drawCarsShadow); SCENE.cockpit.push(drawCockpit); SCENE.blend.push(drawSkids, drawCarsGlass, drawFX);
   const touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0; REN.touch = touch; if (touch) document.body.classList.add('touch');
@@ -110,7 +116,7 @@ async function boot() {
     stepGame(dt); updateGameCamera(dt);
     if (window.__cam) { const c = window.__cam; setCameraLook(c[0], c[1], c[2], c[3], c[4], c[5]); CAM.fov = 55 * DEG; REN.focus = [c[3], c[4], c[5]]; }
     updateHUD(dt);
-    REN.stats.tris = 0; renderFrame(dt); updateNameTags();
+    REN.stats.tris = 0; renderFrame(dt); updateNameTags(dt);
     if (GAME.state !== lastState) { // 開賽時回到玩家選的畫質（這台裝置已經兩次跑不動的除外）
       if (GAME.state === 'count' && REN.qkey !== GAME.qPref && !(PACE.fail[GAME.qPref] > 1)) { setQuality(GAME.qPref); setSeg('sQ', GAME.qPref); REN.scale = PACE.keep[GAME.qPref] || 1; }
       paceReset(40); lastState = GAME.state;
@@ -175,6 +181,7 @@ function setupUI(canvas, qk) {
   const rp = $('rpm'); for (let i = 0; i < 18; i++) rp.appendChild(document.createElement('i'));
   $('go').onclick = goPressed; $('bAgain').onclick = () => { if (GAME.online) showMenu(); else beginRace(); };
   $('mpJoin').onclick = () => netConnect(); try { $('mpName').value = localStorage.getItem('r139_name') || ''; } catch (e) { } $('bMenu1').onclick = showMenu; $('bMenu2').onclick = showMenu; $('bResume').onclick = togglePause;
+  new ResizeObserver(() => { TAGS.W = 0; RANK.rh = 0; }).observe($('tags')); // 畫面大小變了，名牌與排名榜才重新量尺寸
   seg('sMusic', v => MUSIC.set(v === '1')); MUSIC.setup(); $('bMus').onclick = $('bMus2').onclick = () => MUSIC.set(!MUSIC.on);
   for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) window.addEventListener(ev, () => AUDIO.wake(true), { capture: true, passive: true });
   $('h-top').addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur(); }); // 焦點不留在按鈕上，空白鍵（手煞車）、Enter 才不會又按到它

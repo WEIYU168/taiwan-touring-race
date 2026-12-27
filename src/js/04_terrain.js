@@ -54,15 +54,17 @@ function buildTerrainData(progress) {
   const nx = TG.nx, nz = TG.nz, N = nx * nz;
   const D2 = new Float32Array(N).fill(1e12), SI = new Int32Array(N).fill(-1);
   const Rc = Math.ceil(TG.R / cell);
+  // 每個格點最近的取樣點：一個取樣點只可能是「離它比離前後兩點都近」那一窄條格點的答案，其他格點不必比（留一點餘裕，結果與全部比過相同）
+  const ux = [0, 0], uz = [0, 0], uu = [0, 0];
   for (let i = 0; i < TR.n; i += 2) {
-    const fx = (TR.x[i] - TG.x0) / cell, fz = (TR.z[i] - TG.z0) / cell;
-    const cx = Math.round(fx), cz = Math.round(fz);
+    const fx = (TR.x[i] - TG.x0) / cell, fz = (TR.z[i] - TG.z0) / cell, cz = Math.round(fz);
+    for (let q = 0; q < 2; q++) { const j = q ? i + 2 : i - 2, ok = j >= 0 && j < TR.n; ux[q] = ok ? (TR.x[j] - TG.x0) / cell - fx : 0; uz[q] = ok ? (TR.z[j] - TG.z0) / cell - fz : 0; uu[q] = (ux[q] * ux[q] + uz[q] * uz[q] + 0.1) / 2; }
     const z0 = Math.max(0, cz - Rc), z1 = Math.min(nz - 1, cz + Rc);
     for (let gz = z0; gz <= z1; gz++) {
       const dz = (gz - fz) * cell, w = Math.sqrt(Math.max(0, TG.R * TG.R - dz * dz)) / cell;
-      const xa = Math.max(0, Math.ceil(fx - w)), xb = Math.min(nx - 1, Math.floor(fx + w));
-      let o = gz * nx + xa;
-      for (let gx = xa; gx <= xb; gx++, o++) { const dx = (gx - fx) * cell, d2 = dx * dx + dz * dz; if (d2 < D2[o]) { D2[o] = d2; SI[o] = i; } }
+      let xa = Math.max(0, Math.ceil(fx - w)), xb = Math.min(nx - 1, Math.floor(fx + w));
+      for (let q = 0; q < 2; q++) { const r = uu[q] - (gz - fz) * uz[q], u = ux[q]; if (u > 0) xb = Math.min(xb, Math.floor(fx + r / u)); else if (u < 0) xa = Math.max(xa, Math.ceil(fx + r / u)); else if (r < 0) xb = -1; }
+      for (let gx = xa, o = gz * nx + xa; gx <= xb; gx++, o++) { const dx = (gx - fx) * cell, d2 = dx * dx + dz * dz; if (d2 < D2[o]) { D2[o] = d2; SI[o] = i; } }
     }
   }
   TG.D = new Float32Array(N); TG.S = new Float32Array(N); TG.H = new Float32Array(N); TG.LU = new Uint8Array(N); TG.OR = new Uint8Array(N); TG.MASK = new Uint8Array(N);
@@ -232,9 +234,9 @@ function buildTerrainMeshes() {
       P[k * 3] = wx; P[k * 3 + 1] = h; P[k * 3 + 2] = wz;
       if (h < y0) y0 = h; if (h > y1) y1 = h;
       const hl = HR[gz * nx + Math.max(0, gx - 1)], hr = HR[gz * nx + Math.min(nx - 1, gx + 1)], hu = HR[Math.max(0, gz - 1) * nx + gx], hd = HR[Math.min(nz - 1, gz + 1) * nx + gx];
-      let nxn = (hl - hr), nyn = 2 * cell, nzn = (hu - hd); const l = Math.hypot(nxn, nyn, nzn);
+      let nxn = (hl - hr), nyn = 2 * cell, nzn = (hu - hd); const l = Math.sqrt(nxn * nxn + nyn * nyn + nzn * nzn);
       Nn[k * 4] = nxn / l * 127; Nn[k * 4 + 1] = nyn / l * 127; Nn[k * 4 + 2] = nzn / l * 127;
-      const slope = Math.hypot(hl - hr, hu - hd) / (2 * cell);
+      const slope = Math.sqrt(nxn * nxn + nzn * nzn) / (2 * cell);
       const ad = Math.abs(TG.D[o]); let hw = 5; if (TG.S[o] >= 0 && ad < 40) hw = trackAt(TG.S[o], tr).hw;
       let a;
       if (TG.S[o] < 0) a = backAttrs(wx, wz, h, slope);
@@ -269,9 +271,9 @@ function backAttrs(x, z, h, slope) {
   return ROUTE.water ? shoreAttrs(a, x, z, h, -1, 0) : a;
 }
 function buildBackTerrain() {
-  const nt = TR.n, R = TG.R, near = (x, z) => { let b = 1e18; for (let i = 0; i < nt; i += 14) { const dx = x - TR.x[i], dz = z - TR.z[i], d = dx * dx + dz * dz; if (d < b) b = d; } return Math.sqrt(b); };
+  const nt = TR.n, R = TG.R, far = R + 130, near = (x, z) => { let b = 1e18; for (let i = 0; i < nt; i += 14) { const dx = x - TR.x[i], dz = z - TR.z[i], d = dx * dx + dz * dz; if (d < b) b = d; if (d > far * far) i += 14 * Math.floor((Math.sqrt(d) - far) / (14 * TR.seg)); } return Math.sqrt(b); }; // 超過 far 的不需要準確值：離得遠就一次跳過好幾點
   const c = 30, x0 = TG.x0, z0 = TG.z0, nx = Math.ceil((TG.nx - 1) * TG.cell / c) + 1, nz = Math.ceil((TG.nz - 1) * TG.cell / c) + 1;
-  TERRAIN.mid = gridMesh(x0, z0, c, nx, nz, (x, z) => [demAt(x, z), 9 * (1 - smooth(R - 80, R + 130, near(x, z)))], backAttrs, 60);
+  TERRAIN.mid = gridMesh(x0, z0, c, nx, nz, (x, z) => [demAt(x, z), 9 * (1 - smooth(R - 80, far, near(x, z)))], backAttrs, 60);
   const F = GEO.cur.far, fc = F.c, x1 = x0 + (nx - 1) * c, z1 = z0 + (nz - 1) * c;
   TERRAIN.far = gridMesh(F.x0 + fc * 2, F.z0 + fc * 2, fc, F.nx - 4, F.nz - 4, (x, z) => { const e = Math.min(x - x0, x1 - x, z - z0, z1 - z); return [demAt(x, z), e > 0 ? 24 + 70 * smooth(fc, fc * 2.5, e) : 0]; }, backAttrs, 0);
 }

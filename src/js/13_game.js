@@ -455,19 +455,23 @@ function updateHUD(dt) {
   document.body.classList.toggle('hud-on', hudOn); document.body.classList.toggle('broken', !!p.broken);
   document.body.classList.toggle('rank-on', hudOn && !!GAME.online && GAME.mode === 'race');
   if (!hudOn) return;
-  setTxt('spd', String(Math.round(Math.abs(p.v) * 3.6)));
-  setTxt('gear', p.v < -0.5 ? 'R' : String(p.gear));
   const rp = sat((p.rpm - 1000) / 6400), n = 18, lit = Math.round(rp * n);
   if (HUDC.rpm !== lit) { HUDC.rpm = lit; const ch = $('rpm').children; for (let i = 0; i < n; i++) ch[i].className = i < lit ? (i > 14 ? 'on r' : i > 11 ? 'on y' : 'on') : ''; }
-  const sec = sectionAt(p.s), S = SECTIONS[sec];
-  setTxt('secName', S.name); setTxt('secSub', S.sub); setTxt('kpost', realK(Math.min(p.s, S_FINISH)).toFixed(1) + 'K'); setTxt('alt', '海拔 ' + Math.round(realAlt(p.s)) + ' m');
-  setTxt('time', fmtTime(GAME.time));
-  { const rem = Math.max(0, S_FINISH - p.s); setTxt('remain', rem >= 1000 ? (rem / 1000).toFixed(2) + ' km' : Math.round(rem) + ' m'); }
+  HUDC.t = (HUDC.t || 0) - dt;
+  if (HUDC.t <= 0 || dt === 0) { // 文字每秒換 20 次就夠：每換一次字，瀏覽器都要重排版面
+    HUDC.t = 0.045;
+    setTxt('spd', String(Math.round(Math.abs(p.v) * 3.6)));
+    setTxt('gear', p.v < -0.5 ? 'R' : String(p.gear));
+    const sec = sectionAt(p.s), S = SECTIONS[sec];
+    setTxt('secName', S.name); setTxt('secSub', S.sub); setTxt('kpost', realK(Math.min(p.s, S_FINISH)).toFixed(1) + 'K'); setTxt('alt', '海拔 ' + Math.round(realAlt(p.s)) + ' m');
+    setTxt('time', fmtTime(GAME.time));
+    { const rem = Math.max(0, S_FINISH - p.s); setTxt('remain', rem >= 1000 ? (rem / 1000).toFixed(2) + ' km' : Math.round(rem) + ' m'); }
+  }
   { const k = p.dmg || 0; if (HUDC.dmg !== k + (p.broken ? 100 : 0)) { HUDC.dmg = k + (p.broken ? 100 : 0); const ch = $('dmgBar').children; for (let i = 0; i < DMG_MAX; i++) ch[i].className = i < k ? (i >= DMG_MAX - 2 ? 'r' : i >= DMG_MAX - 5 ? 'o' : 'y') : ''; $('dmgN').textContent = p.broken ? '拋錨' : k >= DMG_MAX - 1 ? '動力下降' : k + '／' + DMG_MAX; $('dmg').classList.toggle('bad', k >= DMG_MAX - 1); } }
   if (GAME.mode === 'race') { let pos = 1; for (const c of GAME.cars) if (c !== p && (c.finished ? (!p.finished || c.ftime < p.ftime) : (!p.finished && c.s > p.s))) pos++; setTxt('pos', String(pos)); setTxt('posN', '/ ' + GAME.cars.length); GAME.pos = pos; }
   else { setTxt('pos', GAME.mode === 'cruise' ? '巡' : '計'); setTxt('posN', GAME.mode === 'cruise' ? '環景巡航' : '單車計時'); }
   if (GAME.online && GAME.mode === 'race') updateRank(dt);
-  $('prog').style.width = (sat((p.s - S_START) / (S_FINISH - S_START)) * 100).toFixed(1) + '%';
+  { const v = sat((p.s - S_START) / (S_FINISH - S_START)).toFixed(3); if (HUDC.prog !== v) { HUDC.prog = v; $('prog').style.transform = 'scaleX(' + v + ')'; } } // 縮放不必重排版面，改寬度要
   if (REN.frame % 3) return;
   const cv = $('mini'), x = cv.getContext('2d'), mm = GAME.mm; x.clearRect(0, 0, cv.width, cv.height); x.drawImage(GAME.mmBase, 0, 0);
   for (const c of GAME.cars) { if (c === p) continue; x.fillStyle = '#101312'; x.beginPath(); x.arc(c.x * mm.sc + mm.ox, c.z * mm.sc + mm.oz, 3.4, 0, TAU); x.fill(); x.fillStyle = '#f2f1ea'; x.beginPath(); x.arc(c.x * mm.sc + mm.ox, c.z * mm.sc + mm.oz, 2.2, 0, TAU); x.fill(); }
@@ -477,7 +481,7 @@ function updateHUD(dt) {
 }
 
 // ── 連線對戰：即時排名榜（約每 0.2 秒更新，名次變動時列會滑動換位）與對手姓名標籤
-const RANK = { rows: new Map(), t: 0 };
+const RANK = { rows: new Map(), t: 0, rh: 0 };
 const liveFin = c => c.finished || c.s >= S_FINISH - 1;                       // 已完賽（電腦車在其他人畫面裡沒有完賽時間，以抵達終點判斷）
 function rankOrder() {
   return GAME.cars.slice().sort((a, b) => {
@@ -493,7 +497,7 @@ function carColor(c) { // 車身塗裝色（線性→sRGB）；太暗的車（�
 }
 function updateRank(dt) {
   RANK.t -= dt; if (RANK.t > 0) return; RANK.t = 0.2;
-  const list = $('rankList'), p = GAME.player, rh = parseFloat(getComputedStyle($('rank')).getPropertyValue('--rh')) || 24, seen = new Set();
+  const list = $('rankList'), p = GAME.player, rh = RANK.rh || (RANK.rh = parseFloat(getComputedStyle($('rank')).getPropertyValue('--rh')) || 24), seen = new Set();
   rankOrder().forEach((c, i) => {
     const key = carKey(c), me = c === p; seen.add(key); c.rankNo = i + 1;
     let li = RANK.rows.get(key);
@@ -508,24 +512,46 @@ function updateRank(dt) {
   });
   for (const [k, li] of RANK.rows) if (!seen.has(k)) { li.remove(); RANK.rows.delete(k); }
 }
-const TAGS = { els: new Map() };
-function updateNameTags() {
-  const box = $('tags'), on = GAME.online && GAME.mode === 'race' && document.body.classList.contains('hud-on');
-  if (!on) { if (TAGS.els.size) { for (const el of TAGS.els.values()) el.remove(); TAGS.els.clear(); } return; }
-  const W = box.clientWidth, H = box.clientHeight, vp = CAM.vp, cp = CAM.pos, p = GAME.player, seen = new Set();
+// 名牌擺在車頂上方，高度和鏡頭差不多，所以不論遠近都落在同一條水平線上，車子前後重疊時名牌就會疊在一起。
+// 由近到遠依序擺：近的留在原位，後面的碰到了就往上疊一層；要讓開時馬上讓，要落下時先等半秒確定不會再碰到，才不會忽上忽下
+const TAGS = { els: new Map(), ord: [], W: 0, H: 0, rk: null }; // W、H 只在視窗大小改變時重量：每幀讀版面尺寸會逼瀏覽器提前重排，很慢
+function updateNameTags(dt = 1 / 60) {
+  const box = $('tags'), on = GAME.online && GAME.mode === 'race' && document.body.classList.contains('hud-on'), A = TAGS.ord;
+  if (!on) { if (TAGS.els.size) { for (const el of TAGS.els.values()) el.remove(); TAGS.els.clear(); A.length = 0; } return; }
+  const vp = CAM.vp, cp = CAM.pos, p = GAME.player, seen = new Set(), resized = !TAGS.W || !TAGS.rk.r; if (resized) { TAGS.W = box.clientWidth; TAGS.H = box.clientHeight; const r = $('rank'); TAGS.rk = { r: r.offsetWidth && r.offsetLeft + r.offsetWidth, t: r.offsetTop, b: r.offsetTop + r.offsetHeight }; }
+  const W = TAGS.W, H = TAGS.H;
   for (const c of GAME.cars) {
     if (c === p) continue; const key = carKey(c); seen.add(key);
-    let el = TAGS.els.get(key); if (!el) { el = document.createElement('div'); el.className = 'tag' + (c.bot ? ' bot' : ''); el.innerHTML = '<span class="n"></span><span class="t"></span>' + (c.bot ? '<small>電腦</small>' : ''); el.style.setProperty('--c', carColor(c)); el._c = {}; box.appendChild(el); TAGS.els.set(key, el); }
-    const nm = c.name || '車手'; if (el._c.nm !== nm) { el.children[1].textContent = nm; el._c.nm = nm; }
-    if (el._c.no !== c.rankNo) { el.children[0].textContent = c.rankNo || ''; el._c.no = c.rankNo; }
+    let el = TAGS.els.get(key); if (!el) { el = document.createElement('div'); el.className = 'tag' + (c.bot ? ' bot' : ''); el.innerHTML = '<span class="n"></span><span class="t"></span>' + (c.bot ? '<small>電腦</small>' : ''); el.style.setProperty('--c', carColor(c)); el._c = { on: true, w: 0, o: -1, a: 1, d: 0, wait: 0 }; box.appendChild(el); TAGS.els.set(key, el); A.push(el); }
+    const T = el._c, nm = c.name || '車手'; if (T.nm !== nm) { el.children[1].textContent = nm; T.nm = nm; T.w = 0; }
+    if (T.no !== c.rankNo) { el.children[0].textContent = c.rankNo || ''; T.no = c.rankNo; }
     const wx = c.x, wy = c.y + 2.0, wz = c.z, dist = Math.hypot(wx - cp[0], wy - cp[1], wz - cp[2]);
     const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
     const nx = (vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12]) / cw, ny = (vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw;
-    if (!(cw > 0.5) || dist > 170 || dist < 2.5 || Math.abs(nx) > 1.12 || Math.abs(ny) > 1.1) { el.style.display = 'none'; continue; }
-    el.style.display = ''; el.style.opacity = dist < 90 ? 1 : clamp(1 - (dist - 90) / 80, 0, 1);
-    el.style.transform = 'translate(' + ((nx * 0.5 + 0.5) * W).toFixed(1) + 'px,' + ((1 - (ny * 0.5 + 0.5)) * H).toFixed(1) + 'px) translate(-50%,-115%) scale(' + clamp(1.18 - dist / 230, 0.72, 1.05).toFixed(2) + ')';
+    if (!(cw > 0.5) || dist > 170 || dist < 2.5 || Math.abs(nx) > 1.12 || Math.abs(ny) > 1.1) { if (T.on) { el.style.display = 'none'; T.on = false; } continue; }
+    if (!T.on) { el.style.display = ''; T.on = true; T.o = -1; T.to = 0; }
+    if (!T.w || resized) { T.w = el.offsetWidth; T.h = el.offsetHeight; }
+    T.d = dist; T.k = clamp(1.18 - dist / 230, 0.72, 1.05); T.x = (nx * 0.5 + 0.5) * W; T.y = (0.5 - ny * 0.5) * H - T.h * 0.15; T.hw = T.w * T.k / 2;
   }
-  for (const [k, el] of TAGS.els) if (!seen.has(k)) { el.remove(); TAGS.els.delete(k); }
+  for (const [k, el] of TAGS.els) if (!seen.has(k)) { el.remove(); TAGS.els.delete(k); A.splice(A.indexOf(el), 1); }
+  // 由近到遠排好；差距夠大才換順序，兩車並排時名牌不會一直對調
+  for (let i = 1; i < A.length; i++) for (let j = i; j > 0 && A[j]._c.d < A[j - 1]._c.d * 0.96 - 1; j--) { const t = A[j]; A[j] = A[j - 1]; A[j - 1] = t; }
+  const rise = 1 - Math.exp(-dt * 14), fall = 1 - Math.exp(-dt * 7), lim = H * 0.1 + 20, L = $('lights'), lit = L.classList.contains('on') ? L.offsetTop + L.offsetHeight + 2 : 0; // lim：再往上會碰到路牌；倒數時讓出紅綠燈的位置
+  for (let i = 0; i < A.length; i++) {
+    const el = A[i], T = el._c; if (!T.on) continue;
+    const h = T.h * T.k, px = T.to > 0.5 ? 26 : 14, top = lit && Math.abs(T.x - W / 2) < T.hw + 110 ? lit : lim;
+    const fit = b => { // 從 b（名牌下緣）開始往上找第一個不會碰到近車名牌的位置；近車名牌到它自己車頂之間也算占用，同一排裡遠的一定在上面
+      for (let n = 0, hit = true; hit && n < 9; n++) { hit = false; for (let j = 0; j < i; j++) { const q = A[j]._c; if (q.on && !q.cut && Math.abs(q.x - T.x) < q.hw + T.hw + px && b > q.t - 2.9 && b - h < q.y + 3) { b = q.t - 3; hit = true; } } }
+      return b;
+    };
+    let b = fit(T.y); if (T.o >= 0 && T.y - b < T.to - 4 && (T.wait += dt) < 0.5) b = fit(T.y - T.to); else T.wait = 0;
+    T.to = T.y - b; T.t = b - h; const m = T.cut ? 10 : 0, k = TAGS.rk;
+    T.cut = (T.to > 1 || top === lit) && T.t < top + m || T.x - T.hw < k.r + 2 + m && b > k.t - m && T.t < k.b + m; // 疊到沒位置了，或壓到左側排名榜：先淡出（名次在榜上看得到）
+    if (T.o < 0) { T.o = T.to; T.a = T.cut ? 0 : 1; } else { T.o += (T.to - T.o) * (T.to > T.o ? rise : fall); T.a += ((T.cut ? 0 : 1) - T.a) * rise; }
+    if (T.z !== i) el.style.zIndex = 9 - (T.z = i);
+    el.style.opacity = ((T.d < 90 ? 1 : clamp(1 - (T.d - 90) / 80, 0, 1)) * T.a).toFixed(3);
+    el.style.transform = 'translate(' + T.x.toFixed(1) + 'px,' + (T.y - T.o).toFixed(1) + 'px) translate(-50%,-100%) scale(' + T.k.toFixed(2) + ')';
+  }
 }
 
 // ── 主迴圈

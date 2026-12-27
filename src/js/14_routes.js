@@ -86,7 +86,8 @@ const ROUTES = {
     water: { deep: [0.004, 0.045, 0.16, 1], shallow: [0.02, 0.3, 0.34, 6.5], wave: [0.42, 1, 1, 0.8] },
     sandAt: (x, z) => beachAt(x, z), silver: 0.015, bare: [0.62, 1.05], sandTop: [2.6, 4.4],
     demFix(x, z, h) { // 大尖石山：高程資料把尖頂抹平了，補回尖聳的岩峰
-      const p = this._dj || (this._dj = GEO_SRC.kenting.poi.dajian), r = Math.hypot(x - p[0], z - p[1]); if (r > 190) return h;
+      const p = this._dj || (this._dj = GEO_SRC.kenting.poi.dajian); if (Math.abs(x - p[0]) > 190 || Math.abs(z - p[1]) > 190) return h;
+      const r = Math.hypot(x - p[0], z - p[1]); if (r > 190) return h;
       const t = 1 - r / 190, a = Math.atan2(z - p[1], x - p[0]);
       return h + Math.pow(t, 2.1) * 74 * (1 + 0.16 * Math.sin(a * 3 + 1)) + Math.sin(a * 9 + r * 0.05) * 5 * t * (1 - t) * 4;
     },

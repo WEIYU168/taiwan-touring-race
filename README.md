@@ -55,7 +55,7 @@ node build.js        # 合併成 public/index.html
 node server.js       # 開伺服器測試（或直接開 public/index.html）
 ```
 
-`build.js` 只是把 `src/js/*.js` 依檔名順序串起來、包進一個 IIFE，再塞進 `src/index.html` 的 `/*__JS__*/` 位置。沒有打包工具、沒有相依套件。
+`build.js` 只是把 `src/js/*.js` 依檔名順序串起來、包進一個 IIFE，再塞進 `src/index.html` 的 `/*__JS__*/` 位置（順便去掉整行註解與縮排，下載小一點）。沒有打包工具、沒有相依套件。
 
 程式結構與修改指引見 `AGENTS.md`。
 
@@ -64,6 +64,12 @@ node server.js       # 開伺服器測試（或直接開 public/index.html）
 - 道路、海岸線、沙灘、魚塭與景點位置：© [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)，依 ODbL 授權使用。
 - 高程與海底深度：[Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)（Mapzen，AWS Open Data）。SRTM、GMTED2010 由 U.S. Geological Survey 提供；ETOPO1 由 U.S. National Oceanic and Atmospheric Administration 提供。
 - 產生方式見 `tools/geo/README.md`。
+
+## v2.2.1 更新：名牌不重疊、開啟更快
+- 連線對戰時，前方幾台車擠在一起，姓名牌會自動往上錯開，每個名字都看得清楚；名牌也不會蓋住時速、紅綠燈和成績視窗。
+- 第一次開啟的下載量從約 2.1 MB 降到 0.4 MB：中文改用裝置內建的字型，只下載一種數字字型。
+- 載入計算重寫，結果完全相同但快約四分之一；比賽中儀表的排版工作減少一半以上，並刪除沒用到的程式。
+- 手機橫放而瀏覽器網址列還在時，煞車鈕不再蓋住時速，排名榜八個人都看得到；平板直式的路牌不再被按鈕壓住。
 
 ## v2.2 更新：煞車甩尾、煞車聲、背景音樂
 - 煞車甩尾更明顯：進彎前踩煞車、同時打方向，車尾約半秒就甩出去，急彎約 20–35 度（前一版踩著煞車只有 7–10 度）。車子仍沿著方向盤打的路線走，撞護欄的次數沒有增加。

@@ -2,34 +2,42 @@
 const TEX = {};
 const CJK = '"Noto Sans TC","Noto Sans CJK TC","PingFang TC","Microsoft JhengHei","Heiti TC","Noto Sans CJK JP",sans-serif';
 function mkCanvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h || w; c.getContext('2d', { willReadFrequently: true }); return c; } // 貼圖都要讀回像素：用 CPU 畫布，省下每張從顯示卡搬回來的等待
-function canvasPixels(cv) { // 上下翻轉，使 v=1 對應畫布頂端
-  const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data, o = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++) o.set(d.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
-  return o;
+function canvasPixels(cv) { // 上下翻轉（就地交換），使 v=1 對應畫布頂端
+  const w = cv.width, h = cv.height, d = cv.getContext('2d').getImageData(0, 0, w, h).data, r = w * 4, t = new Uint8ClampedArray(r);
+  for (let a = 0, b = (h - 1) * r; a < b; a += r, b -= r) { t.set(d.subarray(a, a + r)); d.copyWithin(a, b, b + r); d.set(t, b); }
+  return d;
 }
-const PNT = []; // 每個種子一張格點亂數表，免得每個像素重算雜湊
-function pnoise(x, y, per, seed) {
-  let t = PNT[seed];
-  if (!t || t.per !== per) { t = PNT[seed] = new Float64Array(per * per); t.per = per; for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) t[j * per + i] = hash2(i, j, seed); }
-  const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy, ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
-  const x0 = ((ix % per) + per) % per, x1 = x0 + 1 < per ? x0 + 1 : 0, y0 = (((iy % per) + per) % per), j0 = y0 * per, j1 = y0 + 1 < per ? j0 + per : 0;
-  const a = t[j0 + x0], c = t[j1 + x0]; return lerp(a + (t[j0 + x1] - a) * ux, c + (t[j1 + x1] - c) * ux, uy);
+// 週期雜訊疊加（貼圖用）。整張貼圖逐列掃描，所以一次算好一整列：格點亂數、內插係數都只算一次，比逐點算快很多，結果相同
+const PNT = [], PNX = new Map(); // 格點亂數表（每個種子一張）、每種頻率的水平內插表
+function pnRow(d, v, base, oct, seed) { // d 的長度＝貼圖邊長（2 的次方）；v＝這一列的高度 0..1
+  const S = d.length; let a = 0.5, n = 0, per = base; d.fill(0);
+  for (let o = 0; o < oct; o++) {
+    const sd = seed + o * 13; let t = PNT[sd], X = PNX.get(S * 4096 + per);
+    if (!t || t.per !== per) { t = PNT[sd] = new Float64Array(per * per); t.per = per; for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) t[j * per + i] = hash2(i, j, sd); }
+    if (!X) { X = { i0: new Uint16Array(S), i1: new Uint16Array(S), u: new Float64Array(S) }; for (let i = 0; i < S; i++) { const x = i / S * per, k = Math.floor(x), q = x - k; X.i0[i] = k; X.i1[i] = k + 1 < per ? k + 1 : 0; X.u[i] = q * q * (3 - 2 * q); } PNX.set(S * 4096 + per, X); }
+    const y = v * per, iy = Math.floor(y), fy = y - iy, uy = fy * fy * (3 - 2 * fy), j0 = iy * per, j1 = iy + 1 < per ? j0 + per : 0, { i0, i1, u } = X;
+    for (let i = 0; i < S; i++) { const p = i0[i], q = i1[i], w = u[i], e = t[j0 + p], g = t[j1 + p], b = e + (t[j0 + q] - e) * w; d[i] += a * (b + (g + (t[j1 + q] - g) * w - b) * uy); }
+    n += a; a *= 0.5; per *= 2;
+  }
+  for (let i = 0; i < S; i++) d[i] /= n;
 }
-function pfbm(u, v, base, oct, seed) { let s = 0, a = 0.5, n = 0, f = base; for (let o = 0; o < oct; o++) { s += a * pnoise(u * f, v * f, f, seed + o * 13); n += a; a *= 0.5; f *= 2; } return s / n; }
 const stretch = (v, k = 1.7) => sat((v - 0.5) * k + 0.5);
+
+// 逐像素走一遍：rows＝要用到的雜訊 [基頻, 層數, 種子]（最多四張），fn(位置, 直行, 橫列, 各張雜訊在這一點的值…)
+function eachPixel(S, rows, fn) {
+  const N = rows.map(() => new Float64Array(S)), [A, B = A, C = A, D = A] = N;
+  for (let y = 0, o = 0; y < S; y++) { rows.forEach((r, k) => pnRow(N[k], y / S, r[0], r[1], r[2])); for (let x = 0; x < S; x++, o += 4) fn(o, x, y, A[x], B[x], C[x], D[x]); }
+}
 
 function buildNoiseTex() {
   const S = 256, d = new Uint8Array(S * S * 4);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const u = x / S, v = y / S, o = (y * S + x) * 4;
-    d[o] = stretch(pfbm(u, v, 4, 5, 1)) * 255; d[o + 1] = stretch(pfbm(u, v, 8, 4, 2)) * 255; d[o + 2] = stretch(pfbm(u, v, 16, 3, 3)) * 255; d[o + 3] = stretch(pfbm(u, v, 32, 2, 4), 1.4) * 255;
-  }
+  eachPixel(S, [[4, 5, 1], [8, 4, 2], [16, 3, 3], [32, 2, 4]], (o, x, y, a, b, c, e) => { d[o] = stretch(a) * 255; d[o + 1] = stretch(b) * 255; d[o + 2] = stretch(c) * 255; d[o + 3] = stretch(e, 1.4) * 255; });
   TEX.noise = texFromData(S, S, d, { aniso: false });
 }
 
-function pixCanvas(S, fn) {
-  const c = mkCanvas(S), x = c.getContext('2d'), im = x.createImageData(S, S), d = im.data, col = [0, 0, 0];
-  for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) { fn(px / S, py / S, col, px, py); const o = (py * S + px) * 4; d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255; }
+function pixCanvas(S, rows, fn) { // fn(輸出 [紅, 綠, 藍], px, py, 雜訊…)
+  const c = mkCanvas(S), x = c.getContext('2d'), im = x.createImageData(S, S), d = im.data, col = new Float64Array(3);
+  eachPixel(S, rows, (o, px, py, n, m, h) => { fn(col, px, py, n, m, h); d[o] = col[0]; d[o + 1] = col[1]; d[o + 2] = col[2]; d[o + 3] = 255; });
   x.putImageData(im, 0, 0); return c;
 }
 // 重複貼磚用：靠邊的筆觸多畫一份
@@ -38,43 +46,43 @@ function wrapDo(S, x, y, m, fn) { for (let ox = -1; ox <= 1; ox++) for (let oy =
 function buildGroundTex() {
   const S = 512, R = mulberry32(77), L = [];
   // 0 草地
-  { const c = pixCanvas(S, (u, v, o) => { const n = pfbm(u, v, 6, 4, 11), m = pfbm(u, v, 24, 3, 12); const g = 0.75 + n * 0.4 + m * 0.2; o[0] = 68 * g + m * 22; o[1] = 88 * g + m * 10; o[2] = 40 * g; });
+  { const c = pixCanvas(S, [[6, 4, 11], [24, 3, 12]], (o, px, py, n, m) => { const g = 0.75 + n * 0.4 + m * 0.2; o[0] = 68 * g + m * 22; o[1] = 88 * g + m * 10; o[2] = 40 * g; });
     const x = c.getContext('2d'); x.lineCap = 'round';
     for (let i = 0; i < 5200; i++) { const px = R() * S, py = R() * S, a = -PI / 2 + (R() - 0.5) * 1.6, l = 4 + R() * 9, t = R();
       x.strokeStyle = t < 0.12 ? `rgba(${150 + R() * 40 | 0},${140 + R() * 30 | 0},70,0.6)` : `rgba(${40 + R() * 60 | 0},${78 + R() * 70 | 0},${20 + R() * 30 | 0},0.7)`; x.lineWidth = 0.8 + R() * 1.2;
       wrapDo(S, px, py, 14, (X, Y) => { x.beginPath(); x.moveTo(X, Y); x.lineTo(X + Math.cos(a) * l, Y + Math.sin(a) * l); x.stroke(); }); }
     L.push(c); }
   // 1 紅土（八卦台地紅土礫石層）
-  { const c = pixCanvas(S, (u, v, o) => { const n = pfbm(u, v, 5, 5, 21), m = pfbm(u, v, 40, 2, 22); const g = 0.78 + n * 0.36 + m * 0.14; o[0] = 126 * g; o[1] = 76 * g; o[2] = 52 * g; });
+  { const c = pixCanvas(S, [[5, 5, 21], [40, 2, 22]], (o, px, py, n, m) => { const g = 0.78 + n * 0.36 + m * 0.14; o[0] = 126 * g; o[1] = 76 * g; o[2] = 52 * g; });
     const x = c.getContext('2d');
     for (let i = 0; i < 900; i++) { const px = R() * S, py = R() * S, r = 0.8 + R() * R() * 5, t = R(); x.fillStyle = t < 0.5 ? `rgba(${180 + R() * 40 | 0},${150 + R() * 40 | 0},${120 + R() * 40 | 0},0.75)` : `rgba(${90 + R() * 30 | 0},${48 + R() * 20 | 0},30,0.6)`;
       wrapDo(S, px, py, 8, (X, Y) => { x.beginPath(); x.ellipse(X, Y, r, r * (0.6 + R() * 0.4), R() * 3, 0, TAU); x.fill(); }); }
     L.push(c); }
   // 2 落葉林床
-  { const c = pixCanvas(S, (u, v, o) => { const n = pfbm(u, v, 6, 4, 31), m = pfbm(u, v, 30, 2, 32); const g = 0.7 + n * 0.5; o[0] = 62 * g + m * 20; o[1] = 52 * g + m * 14; o[2] = 30 * g; });
+  { const c = pixCanvas(S, [[6, 4, 31], [30, 2, 32]], (o, px, py, n, m) => { const g = 0.7 + n * 0.5; o[0] = 62 * g + m * 20; o[1] = 52 * g + m * 14; o[2] = 30 * g; });
     const x = c.getContext('2d');
     for (let i = 0; i < 2600; i++) { const px = R() * S, py = R() * S, a = R() * TAU, l = 5 + R() * 9, t = R();
       x.fillStyle = t < 0.3 ? `rgba(${120 + R() * 50 | 0},${88 + R() * 30 | 0},40,0.8)` : t < 0.55 ? `rgba(${45 + R() * 30 | 0},${70 + R() * 40 | 0},25,0.75)` : `rgba(${70 + R() * 30 | 0},${48 + R() * 20 | 0},26,0.8)`;
       wrapDo(S, px, py, 14, (X, Y) => { x.save(); x.translate(X, Y); x.rotate(a); x.beginPath(); x.ellipse(0, 0, l, l * 0.3, 0, 0, TAU); x.fill(); x.restore(); }); }
     L.push(c); }
   // 3 混凝土／碎石地
-  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 4, 4, 41), m = hash2(px, py, 43); const g = 0.82 + n * 0.25 + (m - 0.5) * 0.12; o[0] = 150 * g; o[1] = 148 * g; o[2] = 141 * g; });
+  { const c = pixCanvas(S, [[4, 4, 41]], (o, px, py, n) => { const m = hash2(px, py, 43); const g = 0.82 + n * 0.25 + (m - 0.5) * 0.12; o[0] = 150 * g; o[1] = 148 * g; o[2] = 141 * g; });
     const x = c.getContext('2d'); x.strokeStyle = 'rgba(60,60,58,0.35)'; x.lineWidth = 1.2;
     for (let i = 0; i < 4; i++) { const p = (i + 0.5) / 4 * S; x.beginPath(); x.moveTo(p, 0); x.lineTo(p, S); x.stroke(); x.beginPath(); x.moveTo(0, p); x.lineTo(S, p); x.stroke(); }
     L.push(c); }
   // 4 瀝青
-  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 5, 4, 51), m = hash2(px, py, 53), m2 = hash2(px >> 1, py >> 1, 54); let g = 0.86 + n * 0.2 + (m - 0.5) * 0.3 + (m2 - 0.5) * 0.16; if (m > 0.972) g += 0.55; if (m2 < 0.03) g -= 0.25; o[0] = 74 * g; o[1] = 75 * g; o[2] = 78 * g; });
+  { const c = pixCanvas(S, [[5, 4, 51]], (o, px, py, n) => { const m = hash2(px, py, 53), m2 = hash2(px >> 1, py >> 1, 54); let g = 0.86 + n * 0.2 + (m - 0.5) * 0.3 + (m2 - 0.5) * 0.16; if (m > 0.972) g += 0.55; if (m2 < 0.03) g -= 0.25; o[0] = 74 * g; o[1] = 75 * g; o[2] = 78 * g; });
     L.push(c); }
   // 5 白色標線磨損遮罩（灰階）
-  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 9, 4, 61), m = hash2(px, py, 63); const g = sat(0.55 + n * 0.8 + (m - 0.5) * 0.35) * 255; o[0] = o[1] = o[2] = g; });
+  { const c = pixCanvas(S, [[9, 4, 61]], (o, px, py, n) => { const m = hash2(px, py, 63); const g = sat(0.55 + n * 0.8 + (m - 0.5) * 0.35) * 255; o[0] = o[1] = o[2] = g; });
     L.push(c); }
   // 6 貝殼砂：淺金色細砂、風紋與碎貝殼
-  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 5, 4, 71), m = hash2(px, py, 73), rp = Math.sin((v * 22 + pfbm(u, v, 4, 3, 72) * 5) * TAU); const g = 0.88 + n * 0.16 + (m - 0.5) * 0.1 + rp * 0.022; o[0] = 214 * g; o[1] = 192 * g; o[2] = 150 * g; });
+  { const c = pixCanvas(S, [[5, 4, 71], [4, 3, 72]], (o, px, py, n, w) => { const m = hash2(px, py, 73), rp = Math.sin((py / S * 22 + w * 5) * TAU); const g = 0.88 + n * 0.16 + (m - 0.5) * 0.1 + rp * 0.022; o[0] = 214 * g; o[1] = 192 * g; o[2] = 150 * g; });
     const x = c.getContext('2d');
     for (let i = 0; i < 700; i++) { const px = R() * S, py = R() * S, r = 0.5 + R() * R() * 2.2, t = R(); x.fillStyle = t < 0.55 ? 'rgba(246,238,220,0.7)' : t < 0.8 ? 'rgba(150,118,84,0.5)' : 'rgba(92,84,72,0.45)'; wrapDo(S, px, py, 5, (X, Y) => { x.beginPath(); x.ellipse(X, Y, r, r * 0.6, i, 0, TAU); x.fill(); }); }
     L.push(c); }
   // 7 隆起珊瑚礁：灰黑色、坑洞密布的石灰岩
-  { const c = pixCanvas(S, (u, v, o, px, py) => { const n = pfbm(u, v, 5, 5, 81), q = Math.abs(pfbm(u, v, 9, 4, 82) - 0.5) * 2, h = pfbm(u, v, 26, 3, 83), m = hash2(px, py, 84); let g = 0.5 + n * 0.5 + (m - 0.5) * 0.12; g *= 0.55 + 0.6 * smooth(0.02, 0.22, q); if (h > 0.6) g *= 1 - smooth(0.6, 0.72, h) * 0.6; o[0] = 118 * g; o[1] = 112 * g; o[2] = 100 * g; });
+  { const c = pixCanvas(S, [[5, 5, 81], [9, 4, 82], [26, 3, 83]], (o, px, py, n, k, h) => { const q = Math.abs(k - 0.5) * 2, m = hash2(px, py, 84); let g = 0.5 + n * 0.5 + (m - 0.5) * 0.12; g *= 0.55 + 0.6 * smooth(0.02, 0.22, q); if (h > 0.6) g *= 1 - smooth(0.6, 0.72, h) * 0.6; o[0] = 118 * g; o[1] = 112 * g; o[2] = 100 * g; });
     const x = c.getContext('2d');
     for (let i = 0; i < 520; i++) { const px = R() * S, py = R() * S, r = 1.5 + R() * R() * 9; wrapDo(S, px, py, 14, (X, Y) => { const gr = x.createRadialGradient(X, Y, 0, X, Y, r); gr.addColorStop(0, 'rgba(16,15,13,0.75)'); gr.addColorStop(0.7, 'rgba(24,22,19,0.4)'); gr.addColorStop(1, 'rgba(24,22,19,0)'); x.fillStyle = gr; x.fillRect(X - r, Y - r, r * 2, r * 2); x.strokeStyle = 'rgba(196,188,170,0.22)'; x.lineWidth = 1; x.beginPath(); x.arc(X, Y, r * 0.8, 3.4, 5.6); x.stroke(); }); }
     L.push(c); }
@@ -221,7 +229,7 @@ function buildLeafTex() {
   }));
   // 22 石灰岩（不透明）
   L.push(mkLeafLayer(S, rgb(140, 135, 122), 23, (P, R) => { P.fillAll(); const im = P.c.getImageData(0, 0, S, S), d = im.data;
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const u = x / S, v = y / S, n = pfbm(u, v, 5, 5, 211), q = Math.abs(pfbm(u, v, 8, 4, 212) - 0.5) * 2, h = pfbm(u, v, 24, 3, 213); let g = (0.42 + n * 0.62) * (0.5 + 0.6 * smooth(0.02, 0.2, q)); if (h > 0.6) g *= 0.62; const o = (y * S + x) * 4; d[o] = 150 * g; d[o + 1] = 143 * g; d[o + 2] = 126 * g; }
+    eachPixel(S, [[5, 5, 211], [8, 4, 212], [24, 3, 213]], (o, px, py, n, k, h) => { const q = Math.abs(k - 0.5) * 2; let g = (0.42 + n * 0.62) * (0.5 + 0.6 * smooth(0.02, 0.2, q)); if (h > 0.6) g *= 0.62; d[o] = 150 * g; d[o + 1] = 143 * g; d[o + 2] = 126 * g; });
     P.c.putImageData(im, 0, 0); }));
   // 23 海風草原：半青半黃的短草
   L.push(mkLeafLayer(S, rgb(118, 120, 66), 24, (P, R) => {
@@ -235,7 +243,7 @@ const PL = { CONC: 0, FACADE: 1, SHOP: 2, BRICK: 3, TILE_O: 4, TYRE: 5, CORR: 6,
 function buildPropTex() {
   const S = 512, L = [], R = mulberry32(4242);
   const C = () => { const c = mkCanvas(S); return [c, c.getContext('2d')]; };
-  const noiseOver = (x, a, n = 4000) => { for (let i = 0; i < n; i++) { x.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${R() * a})`; x.fillRect(R() * S, R() * S, 1 + R() * 3, 1 + R() * 3); } };
+  const noiseOver = (x, a, n = 4000) => { for (let i = 0; i < n; i++) { x.fillStyle = R() < 0.5 ? '#000' : '#fff'; x.globalAlpha = R() * a; x.fillRect(R() * S, R() * S, 1 + R() * 3, 1 + R() * 3); } x.globalAlpha = 1; }; // 用整體透明度，不必每一點都組一個顏色字串
   const streaks = (x, n, a) => { for (let i = 0; i < n; i++) { const px = R() * S, l = 40 + R() * 260; const g = x.createLinearGradient(0, 0, 0, l); g.addColorStop(0, `rgba(40,36,30,${a * R()})`); g.addColorStop(1, 'rgba(40,36,30,0)'); x.fillStyle = g; x.save(); x.translate(px, R() * S * 0.5); x.fillRect(0, 0, 3 + R() * 10, l); x.restore(); } };
   const text = (x, s, px, py, size, col, wgt = '700', align = 'center', maxW) => { x.font = `${wgt} ${size}px ${CJK}`; x.fillStyle = col; x.textAlign = align; x.textBaseline = 'middle'; x.fillText(s, px, py, maxW); };
   let c, x;

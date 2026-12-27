@@ -31,6 +31,7 @@ function buildTrack() {
   }
   TR.grade[0] = TR.grade[1];
   TR.bank = boxSmooth(bank, 6, 1); TR.hw = hw;
+  TR.seg = 0; for (let i = 1; i < n; i++) TR.seg = Math.max(TR.seg, Math.hypot(TR.x[i] - TR.x[i - 1], TR.z[i] - TR.z[i - 1])); TR.seg += 0.01; // 最長的一段
   buildRacingLine();
 }
 
@@ -51,16 +52,16 @@ function trackAt(s, o) {
 function trackProject(x, z, hint, o) {
   o = o || {};
   let i0, i1, best = 1e18, bi = 0;
-  if (hint >= 0) { const h = Math.round(hint / DS); i0 = Math.max(0, h - 40); i1 = Math.min(TR.n - 2, h + 40); }
+  if (hint >= 0) { const h = Math.min(TR.n - 1, Math.round(hint / DS)), dx = x - TR.x[h], dz = z - TR.z[h]; i0 = Math.max(0, h - 40); i1 = Math.min(TR.n - 2, h + 40); best = dx * dx + dz * dz; }
   else {
     i0 = 0; i1 = TR.n - 2;
     for (let i = 0; i < TR.n; i += 8) { const dx = x - TR.x[i], dz = z - TR.z[i], d = dx * dx + dz * dz; if (d < best) { best = d; bi = i; } }
-    i0 = Math.max(0, bi - 10); i1 = Math.min(TR.n - 2, bi + 10); best = 1e18;
+    i0 = Math.max(0, bi - 10); i1 = Math.min(TR.n - 2, bi + 10);
   }
-  let bt = 0;
+  let bt = 0; const lim = (Math.sqrt(best) + TR.seg) ** 2; best = 1e18; // 起點離這裡 √best：更遠超過一段的路段不可能最近，不必投影
   for (let i = i0; i <= i1; i++) {
-    const ax = TR.x[i], az = TR.z[i], bx = TR.x[i + 1] - ax, bz = TR.z[i + 1] - az;
-    const t = sat(((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz));
+    const ax = TR.x[i], az = TR.z[i], ex = x - ax, ez = z - az; if (ex * ex + ez * ez > lim) continue;
+    const bx = TR.x[i + 1] - ax, bz = TR.z[i + 1] - az, t = sat((ex * bx + ez * bz) / (bx * bx + bz * bz));
     const px = ax + bx * t - x, pz = az + bz * t - z, d = px * px + pz * pz;
     if (d < best) { best = d; bi = i; bt = t; }
   }

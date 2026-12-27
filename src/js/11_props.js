@@ -244,31 +244,6 @@ function gantry(mb, span, banner) {
   mb.lay(PL.BANNER2).col(1, 1, 1, 1); for (const k of [1, -1]) mb.q4([-span / 2 * k, H - 1.8, 0.24 * k], [span / 2 * k, H - 1.8, 0.24 * k], [span / 2 * k, H, 0.24 * k], [-span / 2 * k, H, 0.24 * k], 0, banner ? 0.12 : 0.62, 1, banner ? 0.38 : 0.88);
 }
 const PROP_EXTRA = {
-  peak(mb) { // 大尖石山：從牧場草原拔起的尖聳岩峰（砂岩、頁岩礫石），西側陡壁、東側稜線較長
-    const H = 300, Rb = 560;
-    const hX = (x, z) => {
-      const xs = x + 35, a = Math.atan2(z, xs), r = Math.hypot(xs, z);
-      const Rs = 205 * (1 + 0.75 * Math.max(0, Math.cos(a)) ** 2 + 0.12 * Math.sin(a * 3 + 1));
-      const t = Math.max(0, 1 - r / Rs);
-      let h = H * Math.pow(t, 1.45) * (1 + 0.1 * (ridged(x / 70, z / 70, 3, 301) - 0.5)) + H * 0.06 * Math.pow(t, 6) * Math.sin(a * 2.0 + 0.6);
-      h += (9 * Math.sin(a * 13 + r * 0.04 + 2 * vnoise(a * 3, r / 60, 311)) + 7 * (fbm(x / 28, z / 28, 3, 313) - 0.5)) * t * (1 - t) * 4;
-      h += 34 * Math.pow(Math.max(0, 1 - Math.hypot(x, z) / Rb), 2) - 28 * smooth(Rb * 0.72, Rb, Math.hypot(x, z));
-      return h;
-    };
-    const NR = 46, NA = 132, base = mb.nv;
-    for (let j = 0; j <= NR; j++) for (let i = 0; i < NA; i++) {
-      const r = Rb * Math.pow(j / NR, 1.5) + 0.01, a = i / NA * TAU, x = Math.cos(a) * r, z = Math.sin(a) * r, y = hX(x, z), e = 2.5;
-      const nx = hX(x - e, z) - hX(x + e, z), nz = hX(x, z - e) - hX(x, z + e), ny = 2 * e, l = Math.hypot(nx, ny, nz);
-      const slope = Math.hypot(nx, nz) / ny, n1 = fbm(x / 40, z / 40, 3, 307), n2 = vnoise(x / 9, z / 9, 309);
-      const rock = sat(smooth(0.75, 1.35, slope) * 0.85 + smooth(H * 0.55, H * 0.85, y) * 0.75 - (n1 - 0.5) * 1.3 - smooth(H * 0.45, 0, y) * 0.5);
-      const shrub = sat(smooth(0.1, 0.4, slope) * (0.7 + n1) - rock * 0.5), pasture = 1 - smooth(18, 60, y);
-      let cr = lerp(0.2, 0.13, shrub) , cg = lerp(0.3, 0.2, shrub), cb = lerp(0.12, 0.08, shrub);
-      cr = lerp(cr, 0.3, pasture); cg = lerp(cg, 0.4, pasture); cb = lerp(cb, 0.15, pasture);
-      const rg = 0.82 + 0.3 * n2; cr = lerp(cr, 0.46 * rg, rock); cg = lerp(cg, 0.43 * rg, rock); cb = lerp(cb, 0.37 * rg, rock);
-      mb.lay(-1).col(cr, cg, cb, 1); mb.v(x, y, z, nx / l, ny / l, nz / l);
-    }
-    for (let j = 0; j < NR; j++) for (let i = 0; i < NA; i++) { const a = base + j * NA + i, b = base + j * NA + (i + 1) % NA; mb.quad(a, a + NA, b + NA, b); }
-  },
   grandstand(mb) { // 賽車場看台
     const Ln = 45;
     for (let k = 0; k < 7; k++) { mb.lay(PL.CONC).col(0.8, 0.8, 0.78, 1); mb.box(0, 0.6 + k * 0.75, -3 - k * 1.3, Ln, 0.4 + k * 0.0, 0.65, 4); mb.lay(-1).col(k % 2 ? 0.1 : 0.8, k % 2 ? 0.35 : 0.12, k % 2 ? 0.7 : 0.1, 0.6); mb.box(0, 1.15 + k * 0.75, -3 - k * 1.3, Ln - 0.5, 0.14, 0.4); }

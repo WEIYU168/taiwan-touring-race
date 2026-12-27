@@ -95,8 +95,6 @@ vec3 ambientL(vec3 n){
   a += uSunCol.rgb * (0.03*max(dot(n, sh), 0.)*(0.4 + 0.6*h) + 0.045*sk*(1.-h)*vec3(1., .9, .75));
   return a;
 }
-// 鏡面遮蔽：陰影中的反射減弱
-float specOcc(float sh, float ndv){ return mix(0.5, 1.0, sh) * (0.6 + 0.4*ndv); }
 // 菲涅耳五次方（先夾範圍：點積略大於 1 時 pow 會變成 NaN，畫面出現黑點）
 float fres5(float c){ c = 1. - clamp(c, 0., 1.); float q = c*c; return q*q*c; }
 float ggx(float ndh, float rough){ float a = rough*rough; float a2 = a*a; float d = ndh*ndh*(a2-1.)+1.; return a2/(3.14159*d*d); }
@@ -140,7 +138,9 @@ function useProg(P) { if (P.sh) checkProg(P); gl.useProgram(P.p); return P; }
 function interleave(attribs) {
   let w = 0; const lay = attribs.map(a => { const type = a.type || gl.FLOAT, n = type === gl.FLOAT ? a.size : 1, L = { loc: a.loc, size: a.size, type, norm: !!a.norm, at: w, n }; w += n; return L; }); // 以 4 位元組為單位；位元組型的屬性一律 4 個一組
   const nv = Math.floor(attribs[0].data.length / attribs[0].size), out = new Uint32Array(nv * w);
-  attribs.forEach((a, k) => { const n = lay[k].n, src = new Uint32Array(a.data.buffer, a.data.byteOffset, nv * n); for (let v = 0, p = lay[k].at, q = 0; v < nv; v++, p += w) for (let e = 0; e < n; e++) out[p + e] = src[q++]; });
+  attribs.forEach((a, k) => { const n = lay[k].n, src = new Uint32Array(a.data.buffer, a.data.byteOffset, nv * n), end = nv * n; let p = lay[k].at;
+    if (n === 3) for (let q = 0; q < end; q += 3, p += w) { out[p] = src[q]; out[p + 1] = src[q + 1]; out[p + 2] = src[q + 2]; } else if (n === 1) for (let q = 0; q < end; q++, p += w) out[p] = src[q];
+    else for (let q = 0; q < end; q += n, p += w) for (let e = 0; e < n; e++) out[p + e] = src[q + e]; });
   return { data: out, nv, stride: w * 4, lay };
 }
 function bindLayout(I) { for (const L of I.lay) { gl.enableVertexAttribArray(L.loc); gl.vertexAttribPointer(L.loc, L.size, L.type, L.norm, I.stride, L.at * 4); } }
@@ -185,6 +185,7 @@ function runDraw(m) {
 }
 
 // ───────────────────────── static mesh builder ─────────────────────────
+const ringTab = seg => RING_T[seg] || (RING_T[seg] = Float64Array.from({ length: seg * 2 + 2 }, (_, k) => (k & 1 ? Math.sin : Math.cos)((k >> 1) / seg * TAU))), RING_T = []; // 圓周各分段的 [cos, sin]：上萬個圓柱、橢球共用
 class MB {
   constructor(cap = 2048) {
     this.cap = cap; this.icap = cap * 3;
@@ -212,13 +213,12 @@ class MB {
     if (m) {
       const px = m[0] * x + m[4] * y + m[8] * z + m[12], py = m[1] * x + m[5] * y + m[9] * z + m[13], pz = m[2] * x + m[6] * y + m[10] * z + m[14];
       const qx = m[0] * nx + m[4] * ny + m[8] * nz, qy = m[1] * nx + m[5] * ny + m[9] * nz, qz = m[2] * nx + m[6] * ny + m[10] * nz;
-      const l = Math.hypot(qx, qy, qz) || 1;
+      const l = Math.sqrt(qx * qx + qy * qy + qz * qz) || 1;
       x = px; y = py; z = pz; nx = qx / l; ny = qy / l; nz = qz / l;
     }
-    this.p[k * 3] = x; this.p[k * 3 + 1] = y; this.p[k * 3 + 2] = z;
-    this.n[k * 3] = nx; this.n[k * 3 + 1] = ny; this.n[k * 3 + 2] = nz;
-    this.t[k * 3] = u; this.t[k * 3 + 1] = v; this.t[k * 3 + 2] = this.layer;
-    this.c[k * 4] = this.cr; this.c[k * 4 + 1] = this.cg; this.c[k * 4 + 2] = this.cb; this.c[k * 4 + 3] = this.ca;
+    const { p, n, t, c } = this, i = k * 3, j = k * 4;
+    p[i] = x; p[i + 1] = y; p[i + 2] = z; n[i] = nx; n[i + 1] = ny; n[i + 2] = nz; t[i] = u; t[i + 1] = v; t[i + 2] = this.layer;
+    c[j] = this.cr; c[j + 1] = this.cg; c[j + 2] = this.cb; c[j + 3] = this.ca;
     return this.nv++;
   }
   tri(a, b, c) { if (this.ni + 3 > this.icap) this._growI(); this.k[this.ni / 3] = this.g; this.i[this.ni++] = a; this.i[this.ni++] = b; this.i[this.ni++] = c; }
@@ -226,7 +226,7 @@ class MB {
   // flat quad from 4 points (ccw seen from the normal side), uv rect
   q4(a, b, c, d, u0 = 0, v0 = 0, u1 = 1, v1 = 1) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
-    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1; nx /= l; ny /= l; nz /= l;
     const i0 = this.v(a[0], a[1], a[2], nx, ny, nz, u0, v0), i1 = this.v(b[0], b[1], b[2], nx, ny, nz, u1, v0),
       i2 = this.v(c[0], c[1], c[2], nx, ny, nz, u1, v1), i3 = this.v(d[0], d[1], d[2], nx, ny, nz, u0, v1);
     this.quad(i0, i1, i2, i3);
@@ -250,26 +250,25 @@ class MB {
   cyl(cx, y0, cz, r0, r1, h, seg = 10, capTop = true, capBot = false, vScale = 1) {
     if (this.lo) seg = Math.max(4, Math.ceil(seg * 0.5));
     this.g = capTop || r1 < 0.001 ? this.solid(Math.max(r0, r1) < 0.032 || Math.max(r0, r1, h) < 0.13) : 0;
-    const base = this.nv; const sl = (r0 - r1) / h;
+    const base = this.nv, T = ringTab(seg), sl = (r0 - r1) / h, nl = Math.hypot(1, sl);
     for (let i = 0; i <= seg; i++) {
-      const a = i / seg * TAU, c = Math.cos(a), s = Math.sin(a);
-      const nl = Math.hypot(1, sl);
+      const c = T[i * 2], s = T[i * 2 + 1];
       this.v(cx + c * r0, y0, cz + s * r0, c / nl, sl / nl, s / nl, i / seg * 2, 0);
       this.v(cx + c * r1, y0 + h, cz + s * r1, c / nl, sl / nl, s / nl, i / seg * 2, h * vScale);
     }
     for (let i = 0; i < seg; i++) { const a = base + i * 2; this.quad(a, a + 1, a + 3, a + 2); }
-    if (capTop && r1 > 0.001) { const c0 = this.v(cx, y0 + h, cz, 0, 1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) { const a = i / seg * TAU; this.v(cx + Math.cos(a) * r1, y0 + h, cz + Math.sin(a) * r1, 0, 1, 0, .5, .5); } for (let i = 0; i < seg; i++) this.tri(c0, b + i + 1, b + i); }
-    if (capBot) { const c0 = this.v(cx, y0, cz, 0, -1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) { const a = i / seg * TAU; this.v(cx + Math.cos(a) * r0, y0, cz + Math.sin(a) * r0, 0, -1, 0, .5, .5); } for (let i = 0; i < seg; i++) this.tri(c0, b + i, b + i + 1); }
+    if (capTop && r1 > 0.001) { const c0 = this.v(cx, y0 + h, cz, 0, 1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) this.v(cx + T[i * 2] * r1, y0 + h, cz + T[i * 2 + 1] * r1, 0, 1, 0, .5, .5); for (let i = 0; i < seg; i++) this.tri(c0, b + i + 1, b + i); }
+    if (capBot) { const c0 = this.v(cx, y0, cz, 0, -1, 0, .5, .5); const b = this.nv; for (let i = 0; i <= seg; i++) this.v(cx + T[i * 2] * r0, y0, cz + T[i * 2 + 1] * r0, 0, -1, 0, .5, .5); for (let i = 0; i < seg; i++) this.tri(c0, b + i, b + i + 1); }
     this.g = 0;
   }
   // surface of revolution around Y. profile = [[r,y],...] bottom→top
   lathe(cx, cy, cz, prof, seg = 16, sx = 1, sz = 1) {
-    const base = this.nv, np = prof.length;
+    const base = this.nv, np = prof.length, T = ringTab(seg);
     for (let j = 0; j < np; j++) {
       const a = prof[Math.max(0, j - 1)], b = prof[Math.min(np - 1, j + 1)];
       let dr = b[0] - a[0], dy = b[1] - a[1]; const l = Math.hypot(dr, dy) || 1; const nr = dy / l, ny = -dr / l;
       for (let i = 0; i <= seg; i++) {
-        const an = i / seg * TAU, c = Math.cos(an), s = Math.sin(an);
+        const c = T[i * 2], s = T[i * 2 + 1];
         this.v(cx + c * prof[j][0] * sx, cy + prof[j][1], cz + s * prof[j][0] * sz, c * nr, ny, s * nr, i / seg, j / (np - 1));
       }
     }
@@ -277,12 +276,11 @@ class MB {
   }
   ellipsoid(cx, cy, cz, rx, ry, rz, seg = 14, rings = 9) {
     if (this.lo) { if (Math.max(rx, ry, rz) < 0.045) return; seg = Math.max(5, Math.round(seg * 0.5)); rings = Math.max(3, Math.round(rings * 0.5)); }
-    const base = this.nv;
+    const base = this.nv, T = ringTab(seg);
     for (let j = 0; j <= rings; j++) {
       const ph = -PI / 2 + j / rings * PI, cp = Math.cos(ph), sp = Math.sin(ph);
       for (let i = 0; i <= seg; i++) {
-        const a = i / seg * TAU, c = Math.cos(a), s = Math.sin(a);
-        let nx = c * cp / rx, ny = sp / ry, nz = s * cp / rz; const l = Math.hypot(nx, ny, nz) || 1;
+        const c = T[i * 2], s = T[i * 2 + 1], nx = c * cp / rx, ny = sp / ry, nz = s * cp / rz, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
         this.v(cx + c * cp * rx, cy + sp * ry, cz + s * cp * rz, nx / l, ny / l, nz / l, i / seg, j / rings);
       }
     }
@@ -308,13 +306,15 @@ class MB {
   }
   // 依分組重排三角形 →〔實體小零件｜實體｜雙面｜雙面小零件〕，畫面分「剔除背面」「雙面」兩段畫，陰影只畫中間兩段
   _sort() {
-    const src = new Uint32Array(this.ni), cut = [0], nt = this.ni / 3; let o = 0;
-    for (const g of [3, 1, 0, 2]) { for (let t = 0; t < nt; t++) if (this.k[t] === g) { const b = t * 3; src[o] = this.i[b]; src[o + 1] = this.i[b + 1]; src[o + 2] = this.i[b + 2]; o += 3; } cut.push(o); }
+    const { i: I, k: K, ni } = this, src = new Uint32Array(ni), cut = [0], at = [0, 0, 0, 0]; let o = 0;
+    for (let t = 0; t < ni; t += 3) at[K[t / 3]] += 3;
+    for (const g of [3, 1, 0, 2]) { const n = at[g]; at[g] = o; o += n; cut.push(o); }
+    for (let t = 0; t < ni; t += 3) { const g = K[t / 3], b = at[g]; src[b] = I[t]; src[b + 1] = I[t + 1]; src[b + 2] = I[t + 2]; at[g] = b + 3; }
     return { src, cut };
   }
   _attr(small) {
     const nv = this.nv, n = this.n; let q = null;
-    if (small) { q = new Int8Array(nv * 4); for (let v = 0; v < nv; v++) { q[v * 4] = Math.round(n[v * 3] * 127); q[v * 4 + 1] = Math.round(n[v * 3 + 1] * 127); q[v * 4 + 2] = Math.round(n[v * 3 + 2] * 127); } }
+    if (small) { q = new Int8Array(nv * 4); for (let a = 0, b = 0; a < nv * 4; a += 4, b += 3) { q[a] = Math.round(n[b] * 127); q[a + 1] = Math.round(n[b + 1] * 127); q[a + 2] = Math.round(n[b + 2] * 127); } }
     return [{ loc: 0, data: this.p.subarray(0, nv * 3), size: 3 }, small ? { loc: 1, data: q, size: 4, type: gl.BYTE, norm: true } : { loc: 1, data: n.subarray(0, nv * 3), size: 3 },
       { loc: 2, data: this.t.subarray(0, nv * 3), size: 3 }, { loc: 3, data: this.c.subarray(0, nv * 4), size: 4, type: gl.UNSIGNED_BYTE, norm: true }];
   }
@@ -367,11 +367,7 @@ function texArray(layers, w, h, o = {}) {
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   // flipV：畫布直接上傳時畫布頂端是 v=0，但路牌／建築／路面噴字的模型貼圖座標都以「v=1 在上」寫成（見 canvasPixels），
   // 不翻轉的話所有中文字會上下顛倒，所以這幾組貼圖上傳前先把畫布上下翻成 v=1 在頂端。
-  if (o.flipV) layers = layers.map(L => (L instanceof Uint8Array || L instanceof Uint8ClampedArray) ? L : canvasPixels(L));
-  layers.forEach((L, i) => {
-    if (L instanceof Uint8Array || L instanceof Uint8ClampedArray) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, L);
-    else gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, L);
-  });
+  layers.forEach((L, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, w, h, 1, gl.RGBA, gl.UNSIGNED_BYTE, o.flipV && L instanceof HTMLCanvasElement ? canvasPixels(L) : L)); // 一張一張處理，不要全部的像素同時占著記憶體
   texParams(gl.TEXTURE_2D_ARRAY, o);
   if (o.mip !== false) gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   return t;

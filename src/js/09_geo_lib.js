@@ -54,12 +54,13 @@ function geoLoad(key) {
   return GEO.cur = GEO.cache[key];
 }
 // 均勻三次 B 樣條取樣（C2 連續，地形沒有折面）
-const _bw = new Float64Array(8);
+const bsW = (w, o, u) => { const v = 1 - u; w[o] = v * v * v / 6; w[o + 1] = (3 * u * u * u - 6 * u * u + 4) / 6; w[o + 2] = (-3 * u * u * u + 3 * u * u + 3 * u + 1) / 6; w[o + 3] = u * u * u / 6; };
 function gridSpline(G, x, z) {
-  const fx = clamp((x - G.x0) / G.c, 1, G.nx - 2.001), fz = clamp((z - G.z0) / G.c, 1, G.nz - 2.001), ix = fx | 0, iz = fz | 0, u = fx - ix, v = fz - iz, w = _bw;
-  w[0] = (1 - u) ** 3 / 6; w[1] = (3 * u * u * u - 6 * u * u + 4) / 6; w[2] = (-3 * u * u * u + 3 * u * u + 3 * u + 1) / 6; w[3] = u * u * u / 6;
-  w[4] = (1 - v) ** 3 / 6; w[5] = (3 * v * v * v - 6 * v * v + 4) / 6; w[6] = (-3 * v * v * v + 3 * v * v + 3 * v + 1) / 6; w[7] = v * v * v / 6;
-  let s = 0; for (let j = 0; j < 4; j++) { const o = (iz + j - 1) * G.nx + ix - 1, H = G.h; s += w[4 + j] * (w[0] * H[o] + w[1] * H[o + 1] + w[2] * H[o + 2] + w[3] * H[o + 3]); }
+  const w = G.w || (G.w = new Float64Array(8)); // 權重記在格網上：逐列掃描時 z 不變，不必重算
+  if (x !== G.lx) { const f = clamp((x - G.x0) / G.c, 1, G.nx - 2.001); G.lx = x; G.ix = f | 0; bsW(w, 0, f - G.ix); }
+  if (z !== G.lz) { const f = clamp((z - G.z0) / G.c, 1, G.nz - 2.001); G.lz = z; G.iz = f | 0; bsW(w, 4, f - G.iz); }
+  const H = G.h, w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3]; let s = 0, o = (G.iz - 1) * G.nx + G.ix - 1;
+  for (let j = 4; j < 8; j++, o += G.nx) s += w[j] * (w0 * H[o] + w1 * H[o + 1] + w2 * H[o + 2] + w3 * H[o + 3]);
   return s;
 }
 // 真實地勢高度（公尺，遊戲尺度）；細格網之外接遠景格網

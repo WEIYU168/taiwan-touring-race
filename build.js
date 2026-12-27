@@ -4,7 +4,8 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const root = __dirname, dir = path.join(root, 'src/js');
 let js = '';
 for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.js')).sort()) js += '\n// ==== ' + f + ' ====\n' + fs.readFileSync(path.join(dir, f), 'utf8').replace(/\r\n?/g, '\n');
-js = '(function(){\n' + js + '\n})();';
+// 上線的檔案去掉整行註解與行首縮排，少下載約 8%（跨行的反引號字串全是著色器程式，不受影響；原始碼的註解照樣留在 src/）
+js = '(function(){\n' + js.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('//')).join('\n') + '\n})();';
 if (/<\/script/i.test(js)) throw new Error('JS 內不可出現 </script');
 let out = fs.readFileSync(path.join(root, 'src/index.html'), 'utf8').replace(/\r\n?/g, '\n').replace('/*__JS__*/', () => js);
 
