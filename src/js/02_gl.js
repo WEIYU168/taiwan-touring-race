@@ -5,8 +5,12 @@ const RES = { on: false, list: [] };
 function freeWorld() { gl.bindVertexArray(null); for (const r of RES.list) { if (r[0]) gl.deleteVertexArray(r[1]); else gl.deleteBuffer(r[1]); } RES.list = []; }
 const TEXU = { noise: 5, sky: 6, sh0: 7, sh1: 8 };
 
+const GLERR = { msg: '' }; // 瀏覽器說明建立失敗的原因（開不起來時顯示給人看）
 function initGL(canvas) {
-  gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  canvas.addEventListener('webglcontextcreationerror', e => { GLERR.msg = e.statusMessage || GLERR.msg; });
+  const a = { antialias: false, alpha: false, depth: false, stencil: false, preserveDrawingBuffer: false };
+  // 指定要高效能顯示卡而建立失敗時，不指定再試一次
+  gl = canvas.getContext('webgl2', { ...a, powerPreference: 'high-performance' }) || canvas.getContext('webgl2', a);
   if (!gl) return false;
   CAPS.floatRT = !!gl.getExtension('EXT_color_buffer_float');
   CAPS.halfRT = !!gl.getExtension('EXT_color_buffer_half_float') || CAPS.floatRT;

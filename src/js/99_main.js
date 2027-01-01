@@ -87,9 +87,34 @@ function tierDown(avg, lo) {
   P.keep[REN.qkey] = lo; P.fail[REN.qkey] = (P.fail[REN.qkey] || 0) + 1;
   setQuality(k); REN.scale = P.keep[k] || 1; setSeg('sQ', k); paceReset(40); toast('已自動調整畫質為「' + QUALITY[k].name + '」以維持流暢');
 }
+// 開不了 WebGL2：說明原因、給解決步驟，附上診斷資訊方便回報
+function showNoGL() {
+  const ua = navigator.userAgent, c1 = document.createElement('canvas'), g1 = c1.getContext('webgl') || c1.getContext('experimental-webgl');
+  const dbg = g1 && g1.getExtension('WEBGL_debug_renderer_info'), card = g1 ? g1.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : g1.RENDERER) : '';
+  const inApp = /Line\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger/i.test(ua), mobile = /Android|iPhone|iPad|Mobile/i.test(ua);
+  const br = (ua.match(/(Edg|OPR|SamsungBrowser|Firefox|CriOS|Chrome)\/(\d+)/) || ua.match(/(Version)\/(\d+)[\d.]* .*Safari/) || ['', '未知', '']);
+  const name = { Edg: 'Edge', OPR: 'Opera', CriOS: 'Chrome', Version: 'Safari' }[br[1]] || br[1];
+  const os = /Windows NT 10/.test(ua) ? 'Windows 10/11' : /Windows/.test(ua) ? '舊版 Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '未知系統';
+  const why = !window.WebGL2RenderingContext ? '瀏覽器版本太舊，還沒有遊戲需要的 3D 功能（WebGL2）。'
+    : g1 ? '瀏覽器只開得了舊版 3D（WebGL1），多半是顯示卡或驅動程式太舊，或被瀏覽器停用。'
+    : '瀏覽器的 3D 功能被關閉，或顯示卡啟動失敗。';
+  const steps = [];
+  if (inApp) steps.push('你現在是在 App 內建的瀏覽器裡：點右上角選單，改用 Chrome 或 Safari 開啟。');
+  if (mobile) steps.push('更新手機的系統和瀏覽器，然後重新開機再試。', '換另一個瀏覽器開啟（Chrome 或 Safari）。');
+  else steps.push('打開瀏覽器的「設定」，搜尋「圖形加速」或「硬體加速」，把它打開。', '把瀏覽器整個關掉再開（或重新開機），回到這個網頁。',
+    '更新瀏覽器和顯示卡驅動程式（Windows：設定 → Windows Update）。', '還是不行就換 Chrome、Edge 或 Firefox 試試；遠端桌面、虛擬機和很舊的電腦可能無法遊玩。');
+  if (!window.WebGL2RenderingContext) steps.splice(0, mobile ? 0 : 1, '先把瀏覽器更新到最新版（這一項最重要）。');
+  const info = [name + ' ' + br[2], os, 'WebGL2 不可', 'WebGL1 ' + (g1 ? '可' : '不可'), card, GLERR.msg].filter(Boolean).join('｜').slice(0, 400);
+  const el = (tag, text, parent) => { const e = document.createElement(tag); if (text) e.textContent = text; parent.appendChild(e); return e; };
+  const box = $('load'); $('loadTxt').textContent = '這台裝置的瀏覽器開不了 3D 畫面'; $('bar').hidden = true;
+  const help = el('div', '', box); help.id = 'noGL'; el('p', why, help);
+  const ol = el('ol', '', help); for (const s of steps) el('li', s, ol);
+  el('button', '重新整理再試一次', help).onclick = () => location.reload();
+  el('small', '還是不行的話，把這個畫面拍照傳給開遊戲的人：' + info, help);
+}
 async function boot() {
   const canvas = $('gl');
-  if (!initGL(canvas)) { $('loadTxt').textContent = '此瀏覽器不支援 WebGL2，請改用新版 Chrome、Edge、Firefox 或 Safari。'; return; }
+  if (!initGL(canvas)) { showNoGL(); return; }
   loadNumFont(); startPrograms(); await prog(4, '調製天空與材質');
   initRender(); initSky(); buildNoiseTex(); buildGroundTex();
   await prog(14, '描繪枝葉與招牌');
