@@ -10,11 +10,12 @@ function loadNumFont() {
 async function loadRoute(key) {
   WORLD_READY = false; MUSIC.leave(key); document.body.classList.remove('ready', 'show-menu', 'hud-on', 'show-result', 'show-pause');
   GAME.cars = []; GAME.player = null; GAME.state = 'boot';
+  if (ROUTES[key].alpine && !ALP.ready) { await prog(40, '採集高山植物'); alpineAssets(); }
   await prog(42, '測繪路線'); freeWorld(); RES.on = true;
   applyRoute(key);
   buildTrack(); planHazards(); buildTerrainData(); prepareJunctions(); planProps();
   await prog(56, '堆疊地形與海岸');
-  buildTerrainMeshes(); buildRoad();
+  buildTerrainMeshes(); buildRoad(); buildClouds();
   await prog(70, '種下沿線植被');
   placeVegetation();
   await prog(78, '豎立地標、護欄與標誌');

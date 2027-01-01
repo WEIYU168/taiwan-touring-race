@@ -52,6 +52,7 @@ void main(){ vP = aPos; gl_Position = vec4(aPos, 1., 1.); }`;
 const SKY_FS = GLSL_HEAD + GLSL_LIGHT + `
 in vec2 vP; out vec4 oCol;
 uniform vec3 uCamR, uCamU, uCamF; uniform vec2 uTan; uniform vec4 uCloud; uniform vec4 uMount; // 遠山強度 ×3、方位旋轉
+uniform vec3 uFoot; // 遠山：霾的倍率、山腳淡出的上緣與下緣
 float cl(vec2 p){ return texture(uNoise, p*.019).r*.60 + texture(uNoise, p*.047+.31).g*.28 + texture(uNoise, p*.12+.7).b*.10 + texture(uNoise, p*.31).a*.04; }
 float rid(float az, float f, float row){ return texture(uNoise, vec2(az*f*.15915494, row)).r*.6 + texture(uNoise, vec2(az*f*2.*.15915494, row+.37)).g*.28 + texture(uNoise, vec2(az*f*5.*.15915494, row+.11)).b*.12; }
 void main(){
@@ -104,7 +105,7 @@ void main(){
   float az2 = az - uMount.w;
   float east = smoothstep(-.55, .5, sin(az2 + .15));
   float notW = 1. - smoothstep(.55, .95, -sin(az2));
-  float hz = uFog.w;
+  float hz = uFog.w*uFoot.x;
   float h0 = (.030 + .034*rid(az, 7., .13)) * east * uMount.x;
   float h1 = (.016 + .034*rid(az, 11., .47)) * mix(.25, 1., east) * notW * uMount.y;
   float h2 = (.004 + .026*rid(az, 17., .81)) * mix(.35, 1., east) * notW * uMount.z;
@@ -114,7 +115,7 @@ void main(){
   if(el < h0 && h0 > .0012){ float f = 1.-exp(-hz*52000.); col = mix(mLit, hor, f*.985); occ = 1.; }
   if(el < h1 && h1 > .0012){ float f = 1.-exp(-hz*24000.); col = mix(mLit*.9, hor, f*.97); occ = 1.; }
   if(el < h2 && h2 > .0012){ float f = 1.-exp(-hz*11000.); col = mix(mLit*.8, hor, f*.95); occ = 1.; }
-  if(dir.y < 0.) col = mix(col, hor, smoothstep(0., -.03, dir.y));
+  if(dir.y < uFoot.y) col = mix(col, hor, smoothstep(uFoot.y, uFoot.z, dir.y));
   // 太陽
   float disc = smoothstep(.99990, .99996, mu);
   col = mix(col, fogColor(dir), uFogCol.w * (1. - smoothstep(-.05, .55, dir.y)*.55));
@@ -182,13 +183,14 @@ function setTimeOfDay(key) {
   const ga = [0.17, 0.19, 0.11];
   SKY.ambGnd = ga.map((a, k) => a * (SKY.sunCol[k] * SKY.sun[1] + SKY.ambSky[k]) * 0.9 + SKY.ambSky[k] * 0.12);
 }
+const FOOT = [1, 0, -0.03];
 function drawSky(cam) {
   const P = useProg(PROGS.sky);
   gl.uniform3f(P.u('uCamR'), cam.r[0], cam.r[1], cam.r[2]);
   gl.uniform3f(P.u('uCamU'), cam.u[0], cam.u[1], cam.u[2]);
   gl.uniform3f(P.u('uCamF'), cam.f[0], cam.f[1], cam.f[2]);
   gl.uniform2f(P.u('uTan'), cam.tanX, cam.tanY);
-  gl.uniform4fv(P.u('uMount'), ROUTE.mount);
+  gl.uniform4fv(P.u('uMount'), ROUTE.mount); gl.uniform3fv(P.u('uFoot'), ROUTE.foot || FOOT);
   gl.uniform4f(P.u('uCloud'), SKY.tod.cloud, cam.time, 1, cam.sunDisc === undefined ? 1 : cam.sunDisc);
   gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
   drawFSQ();

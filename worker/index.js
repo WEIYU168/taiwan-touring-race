@@ -13,7 +13,7 @@
 //   · 玩家名稱去掉控制字元與文字方向反轉字元
 //   · 每個 IP 的同時在線人數與請求頻率上限；連線後 10 秒內沒加入房間就斷線
 
-const ROUTES = ['r139', 'kenting', 'dapeng'], TODS = ['dawn', 'day', 'dusk'];
+const ROUTES = ['r139', 'kenting', 'dapeng', 'hehuan'], TODS = ['dawn', 'day', 'dusk'];
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_MAX = 8, MAX_PLAYERS = 96, AUTO_START_MS = 8000, PENDING_MS = 20000, STALE_MS = 40 * 60 * 1000; // 96 人 = 剛好 12 組 × 8 人
 const MAX_PER_IP = 24;                                  // 同一個 IP 同時最多幾人（含預約）；學校／家裡共用 IP 也夠用，單一攻擊者佔不滿 96 人

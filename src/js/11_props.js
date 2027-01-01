@@ -220,7 +220,8 @@ function curveSigns() {
 }
 // 右側路邊的牌子前方 18 m 內不種樹，牌子才不會被葉子擋住
 function signHidden(x, z) {
-  const gi = gridIdx(x, z); if (gi < 0 || TG.D[gi] > 0 || TG.D[gi] < -14 || TG.S[gi] < 0) return false;
+  const gi = gridIdx(x, z); if (gi >= 0 && ROUTE.vista && ROUTE.vista.some(([a, b, d]) => TG.S[gi] > a && TG.S[gi] < b && TG.D[gi] * d > 0 && Math.abs(TG.D[gi]) < Math.abs(d))) return true; // vista：地標前面不種樹
+  if (gi < 0 || TG.D[gi] > 0 || TG.D[gi] < -14 || TG.S[gi] < 0) return false;
   const s = TG.S[gi]; for (const q of PROPS.signS) if (s > q - 18 && s < q + 3) return true; return false;
 }
 function planProps() {
@@ -311,7 +312,7 @@ function buildProps() {
     const sg = side ? -1 : 1; let prev = null, prevType = 0;
     for (let i = 0; i < TR.n; i++) {
       const s = i * DS; trackAt(s, tr); const zid = zoneOf(s).id;
-      const zz = zoneOf(s); let type = zz.rail ? zz.rail[side] : (zid === 'city' || zid === 'town' || zz.town) ? 3 : 1; if (ROUTE.bridge(s) > 0.3) type = 6;
+      const zz = zoneOf(s); let type = zz.rail ? zz.rail[side] : (zid === 'city' || zid === 'town' || zz.town) ? 3 : 1; if (ROUTE.bridge(s) > 0.3) type = 6; if (ROUTE.kerb && ROUTE.kerb(s, sg)) type = 9;
       if (inJunction(s, 0.5) && JUNCTIONS.some(j => Math.abs(s - j.s) < j.w / 2 + 0.5 && j.sides.includes(sg))) type = 4;
       if (s < 20 || s > S_END - 4) type = 0;
       PROPS.rail[i * 2 + side] = type;
@@ -324,6 +325,7 @@ function buildProps() {
           if (i % 2 === 0) { mb.lay(-1).col(0.62, 0.64, 0.66, 0.3); mb.box(b.x - b.nx * 0.1, b.y + 0.3, b.z - b.nz * 0.1, 0.06, 0.45, 0.06); if (i % 8 === 0) { mb.col(1, 0.75, 0.1, 0.1); mb.box(b.x + b.nx * 0.09, b.y + 0.6, b.z + b.nz * 0.09, 0.04, 0.04, 0.04); } } }
         else if (type === 2) { mb.lay(PL.CONC).col(0.78, 0.77, 0.74, 1); strip(0.12, 0, 0.0, 0.55, 0.2); strip(0.0, 0.55, -0.22, 0.55, 1); }
         else if (type === 3) { mb.lay(PL.CONC).col(0.8, 0.8, 0.78, 1); strip(0.0, -0.05, 0.0, 0.25, 0); strip(0.0, 0.25, -0.3, 0.25, 1); strip(-0.3, 0.25, -0.32, -0.3, 0); }
+        else if (type === 9) { mb.lay(-1).col(0.84, 0.66, 0.12, 1); strip(0.0, -0.05, 0.0, 0.2, 0); strip(0.0, 0.2, -0.26, 0.2, 1); strip(-0.26, 0.2, -0.28, -0.3, 0); } // 停車場出入口：黃色緣石
         else if (type === 5) { // 墾丁：咾咕石矮牆、白色壓頂
           mb.lay(PL.STONE).col(0.86, 0.82, 0.74, 1); strip(0.14, -0.15, 0.12, 0.44, 0.1); strip(-0.18, 0.44, -0.2, -0.7, 0); mb.lay(-1).col(0.93, 0.92, 0.89, 1); strip(0.18, 0.44, 0.18, 0.54, 0); strip(0.18, 0.54, -0.24, 0.54, 1); strip(-0.24, 0.54, -0.24, 0.44, 0);
           if (i % 4 === 0) { mb.lay(PL.STONE).col(0.82, 0.78, 0.7, 1); mb.m = frameM(b.x, b.y, b.z, tr.tx, tr.tz); mb.box(0, 0.28, 0, 0.25, 0.42, 0.25, 2); mb.lay(-1).col(0.94, 0.93, 0.9, 1); mb.box(0, 0.74, 0, 0.29, 0.05, 0.29); mb.m = null; } }
@@ -347,7 +349,7 @@ function buildProps() {
   for (let i = 60; i < TR.n - 30; i += 6) { const k = TR.k[i]; if (Math.abs(k) < 0.0165) continue; const s = i * DS, sg = k > 0 ? -1 : 1, mb = mbAt(s); if (inJunction(s, 12)) continue;
     signPost(mb, s, sg * (TR.hw[i] + BARRIER_OFF + 0.7), PL.CHEV, [0, 0, 1, 1], 0.6, 0.75, 1.0, k > 0); }
   // 里程牌、速限、警告、指示
-  for (let k = 1; k <= ROUTE.kmMax; k++) { const s = sOfRealK(k); if (inJunction(s, 12)) continue; const uv = [(k % 20 % 4) / 4, 1 - (Math.floor(k % 20 / 4) + 1) * 102 / 512, (k % 20 % 4 + 1) / 4, 1 - Math.floor(k % 20 / 4) * 102 / 512]; signPost(mbAt(s), s, -(trackAt(s, tr).hw + BARRIER_OFF + 0.9), k < 20 ? PL.KM0 : PL.KM1, uv, 0.62, 0.5, 1.1); }
+  for (let k = ROUTE.kmMin || 1; k <= ROUTE.kmMax; k++) { const s = sOfRealK(k); if (inJunction(s, 12)) continue; const uv = [(k % 20 % 4) / 4, 1 - (Math.floor(k % 20 / 4) + 1) * 102 / 512, (k % 20 % 4 + 1) / 4, 1 - Math.floor(k % 20 / 4) * 102 / 512]; signPost(mbAt(s), s, -(trackAt(s, tr).hw + BARRIER_OFF + 0.9), k < 20 ? PL.KM0 : PL.KM1, uv, 0.62, 0.5, 1.1); }
   const SG = ROUTE.signs();
   for (const g of SG) signPost(mbAt(g[0]), g[0], -(trackAt(g[0], tr).hw + BARRIER_OFF + 1.6), g[1], g[2], g[3], g[4], g[4] > 1.2 ? 2.4 : 1.9);
   // 彎道警告：每個明顯彎道入口前約 75 m，右側路邊；連續彎道只立一面「連續彎路」

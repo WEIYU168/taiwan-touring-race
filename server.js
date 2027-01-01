@@ -73,7 +73,7 @@ function wsAttach(sock, onMsg, onClose) {
 
 // ── 房間
 const rooms = new Map(); let nextId = 1, sockets = 0; const perIp = new Map();
-const ROUTES = ['r139', 'kenting', 'dapeng'], TODS = ['dawn', 'day', 'dusk'];
+const ROUTES = ['r139', 'kenting', 'dapeng', 'hehuan'], TODS = ['dawn', 'day', 'dusk'];
 const code = () => { let c; do { c = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.random() * 32 | 0]).join(''); } while (rooms.has(c)); return c; };
 const cast = (room, obj, except) => { const s = JSON.stringify(obj); for (const p of room.players) if (p !== except) wsSend(p.sock, s); };
 const sendRoom = room => { for (const p of room.players) wsSend(p.sock, { t: 'room', room: room.code, you: p.id, host: room.host, phase: room.phase, route: room.route || 'kenting', players: room.players.map(q => ({ id: q.id, name: q.name, slot: q.slot, liv: q.liv, car: q.car | 0 })) }); };

@@ -47,9 +47,9 @@ function geoArr(str, nx, nz, q) {
 const GEO = { cur: null, cache: {} };
 function geoLoad(key) {
   if (!GEO.cache[key]) {
-    const g = GEO_SRC[key], F = (a, h) => ({ x0: a[0], z0: a[1], c: a[2], nx: a[3], nz: a[4], h });
+    const g = GEO_SRC[key], F = (a, h) => ({ x0: a[0], z0: a[1], c: a[2], nx: a[3], nz: a[4], h }), mask = s => s ? F(g.g, geoArr(s, g.g[3], g.g[4], 1 / 15)) : null;
     GEO.cache[key] = { key, vs: g.vs, poi: g.poi, bridge: g.bridge || 0, len: g.len, px: geoArr(g.px, g.np, 1, 0.01).map(v => v + g.p0[0]), pz: geoArr(g.pz, g.np, 1, 0.01).map(v => v + g.p0[1]), y: geoArr(g.y, g.ny, 1, 0.05),
-      f: F(g.g, geoArr(g.h, g.g[3], g.g[4], g.q)), far: F(g.f, geoArr(g.fh, g.f[3], g.f[4], 2)), b: g.b ? F(g.g, geoArr(g.b, g.g[3], g.g[4], 1 / 15)) : null };
+      f: F(g.g, geoArr(g.h, g.g[3], g.g[4], g.q)), far: F(g.f, geoArr(g.fh, g.f[3], g.f[4], 2)), b: mask(g.b), w: mask(g.w), r: mask(g.r), alt0: g.alt0 || 0 };
   }
   return GEO.cur = GEO.cache[key];
 }
@@ -69,7 +69,16 @@ function demAt(x, z) {
   let h = t > 0 ? gridSpline(G, x, z) : 0; if (t < 1) h = lerp(gridSpline(GEO.cur.far, x, z), h, t);
   return ROUTE.demFix ? ROUTE.demFix(x, z, h) : h;
 }
-const beachAt = (x, z) => { const B = GEO.cur.b; if (!B) return 0; const e = Math.min(x - B.x0, B.x0 + (B.nx - 1) * B.c - x, z - B.z0, B.z0 + (B.nz - 1) * B.c - z); return e < B.c * 3 ? 0 : gridSpline(B, x, z); };
+const maskAt = (B, x, z) => { if (!B) return 0; const e = Math.min(x - B.x0, B.x0 + (B.nx - 1) * B.c - x, z - B.z0, B.z0 + (B.nz - 1) * B.c - z); return e < B.c * 3 ? 0 : gridSpline(B, x, z); };
+const beachAt = (x, z) => maskAt(GEO.cur.b, x, z);
+// 高山路線的地表：w 森林（地圖有畫的照地圖，其餘依海拔，冷杉林線以下才有森林）、r 碎石坡與岩壁
+const _al = { w: 0, r: 0 };
+function alpineAt(x, z, h) {
+  const G = GEO.cur, big = fbm(x / 260, z / 260, 3, 71) - 0.5, fine = fbm(x / 38, z / 38, 2, 73) - 0.5;
+  const byAlt = 1 - smooth(-35, 35, h + G.alt0 - ROUTE.alpine.tree - big * 460 - fine * 70);
+  _al.w = Math.max(byAlt, smooth(0.38, 0.62, maskAt(G.w, x, z) + fine * 0.5)); _al.r = smooth(0.35, 0.6, maskAt(G.r, x, z) + (big + fine) * 0.35);
+  return _al;
+}
 // 真實路形：控制點 → B 樣條 → 等距取樣
 function geoTrack() {
   const G = GEO.cur, n0 = G.px.length, X = [], Z = [], ax = i => i < 0 ? 2 * G.px[0] - G.px[1] : i >= n0 ? 2 * G.px[n0 - 1] - G.px[n0 - 2] : G.px[i], az = i => i < 0 ? 2 * G.pz[0] - G.pz[1] : i >= n0 ? 2 * G.pz[n0 - 1] - G.pz[n0 - 2] : G.pz[i];

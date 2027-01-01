@@ -1,14 +1,14 @@
 // ───────────────────────── 植被：樹木、草叢、茶園、鳳梨田 ─────────────────────────
 const VEG = { sv: [], chunks: [], CHS: 30, bill: null, impTex: null, cover: {}, stats: {} };
-const VEG_VS = (defs) => GLSL_HEAD + defs + `
+const VEG_VS = (defs) => GLSL_HEAD + defs + 'uniform sampler2D uNoise;' + GLSL_ALP + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNrm; layout(location=2) in vec3 aUV; layout(location=3) in vec4 aCol;
 layout(location=5) in vec4 iA; layout(location=6) in vec4 iB;
 uniform vec4 uFade; // x near, y far (距離縮放), z wind scale
-uniform vec4 uGrass; uniform sampler2D uNoise; // 地被：x 乾枯度、y 啟用（與地表著色同一套色塊）
+uniform vec4 uGrass; // 地被：x 乾枯度、y 啟用（與地表著色同一套色塊）、w 箭竹叢（iB.z、w 改放坡面的法線）
 out vec3 vW; out vec3 vN; out vec3 vUV; out vec4 vCol; out float vFade;
 void main(){
   float c = cos(iB.x), s = sin(iB.x);
-  vec3 p = aPos * iA.w; p.y += aPos.z * iA.w * iB.w;
+  vec3 p = aPos * iA.w; p.y += aPos.z * iA.w * iB.w * step(uGrass.w, .5);
   vec3 base = iA.xyz;
   float dist = distance(base, uCam.xyz);
   float k = 1. - smoothstep(uFade.x, uFade.y, dist);
@@ -20,12 +20,13 @@ void main(){
   wind += vec2(sin(t*3.9 + w.x*2.1 + w.y*1.7), sin(t*3.4 + w.z*1.9 + w.y)) * .018;
   w.xz += wind * sw * (.4 + p.y*.16);
   vW = w; vN = n; vUV = aUV; vCol = aCol; vCol.rgb *= mix(vec3(.86,.9,.86), vec3(1.1,1.07,1.02), iB.y); vFade = iB.z;
-  if(uGrass.y > .5){ float dry = clamp(uGrass.x + (textureLod(uNoise, base.xz/330., 0.).r - .5)*.9 + (textureLod(uNoise, base.xz/61., 0.).b - .5)*.5, 0., 1.); vCol.rgb *= sqrt(mix(vec3(.64,.71,.68), vec3(1.16,.89,.96), dry)*1.5); }
+  if(uGrass.w > .5){ vN = normalize(vec3(iB.z, 1., iB.w) + n*.22); vFade = 1.; vCol.rgb = aCol.rgb*sqrt(alpGrass(base.xz, 0.)*2.9)*mix(.9, 1.1, iB.y); }
+  else if(uGrass.y > .5){ float dry = clamp(uGrass.x + (textureLod(uNoise, base.xz/330., 0.).r - .5)*.9 + (textureLod(uNoise, base.xz/61., 0.).b - .5)*.5, 0., 1.); vCol.rgb *= sqrt(mix(vec3(.64,.71,.68), vec3(1.16,.89,.96), dry)*1.5); }
   gl_Position = uViewProj * vec4(w, 1.);
 }`;
 const VEG_FS = (defs) => GLSL_HEAD + defs + GLSL_LIGHT + `
 uniform sampler2DArray uTex0;
-in vec3 vW; in vec3 vN; in vec3 vUV; in vec4 vCol; in float vFade; uniform float uPre;
+in vec3 vW; in vec3 vN; in vec3 vUV; in vec4 vCol; in float vFade; uniform float uPre; uniform vec4 uFade;
 out vec4 oCol;
 float ign(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }
 void main(){
@@ -40,6 +41,7 @@ void main(){
 #ifdef BAKE
   if(a < thr) discard;
 #else
+  if(uFade.w > .5){ vec3 g = cross(dFdx(vW), dFdy(vW)), v = uCam.xyz - vW; if(opaque < .5 && abs(dot(g, v)) < .13*length(g)*length(v)) a = 0.; if(a < thr) discard; } // 高山針葉樹的枝條卡片：正好側對鏡頭時不畫，才不會變成一條細線
   if(uPre > .5){ if(a < thr || vFade < .99 && ign(gl_FragCoord.xy) > vFade) discard; if(uPre < 1.5){ oCol = vec4(0.); return; } } // uPre：1 只留深度、0 深度已畫好只上色、2 一次畫完
 #endif
   vec3 base = t.rgb * vCol.rgb*vCol.rgb*1.7;
@@ -97,7 +99,7 @@ class VB {
     { loc: 3, data: new Uint8Array(this.c), size: 4, type: gl.UNSIGNED_BYTE, norm: true }], new Uint16Array(this.i));
     gl.bindVertexArray(m.vao); for (const a of [5, 6]) { gl.enableVertexAttribArray(a); gl.vertexAttribDivisor(a, 1); } gl.bindVertexArray(null); // 每棵樹的位置由 vegAt 指定
     let R = 0, H = 0; for (let k = 0; k < this.p.length; k += 3) { R = Math.max(R, Math.hypot(this.p[k], this.p[k + 2])); H = Math.max(H, this.p[k + 1]); }
-    m.R = Math.max(R, H / 2) * 1.03; m.H = H;
+    m.R = Math.max(R, H / 2) * 1.03; m.H = H; m.C = R; // C：樹冠半徑
     return m;
   }
 }
@@ -286,22 +288,32 @@ const SPECIES = {
     return vb; }
 };
 const SP_ID = {};
-function buildVegMeshes() {
+// 交叉的幾片直立卡片：草叢之類的地被
+function vbCross(layer, w, h, nq, tint, nrmUp) {
+  const vb = new VB();
+  for (let q = 0; q < nq; q++) { const a = q / nq * PI, c = Math.cos(a), s = Math.sin(a);
+    const i0 = vb.v(-c * w / 2, 0, -s * w / 2, -s * 0.25, nrmUp, c * 0.25, 0, 0, layer, tint[0] * 0.75, tint[1] * 0.75, tint[2] * 0.75, 0), i1 = vb.v(c * w / 2, 0, s * w / 2, -s * 0.25, nrmUp, c * 0.25, 1, 0, layer, tint[0] * 0.75, tint[1] * 0.75, tint[2] * 0.75, 0),
+      i2 = vb.v(c * w / 2, h, s * w / 2, -s * 0.25, nrmUp, c * 0.25, 1, 1, layer, tint[0], tint[1], tint[2], 1), i3 = vb.v(-c * w / 2, h, -s * w / 2, -s * 0.25, nrmUp, c * 0.25, 0, 1, layer, tint[0], tint[1], tint[2], 1);
+    vb.quad(i0, i1, i2, i3); }
+  return vb.build();
+}
+function addSpecies(list, seed) {
   const L0 = { n: 1, s: 1, sides: 6 }, L1 = { n: 0.36, s: 1.5, sides: 4 }, LS = { n: 0.22, s: 1.35, sides: 3 }, LC = { n: 0.36, s: 1.45, sides: 3 }; // LS：投影用。葉片疊 4～5 層影子就是實的，疊再多只是重複塗同一塊
-  let seed = 100;
-  for (const name in SPECIES) {
+  for (const name in list) {
     SP_ID[name] = [];
     const nv = (name === 'shrub' || name === 'banana' || name === 'sisal') ? 2 : 3;
     for (let v = 0; v < nv; v++) {
       seed += 7;
-      const a = SPECIES[name](mulberry32(seed), L0).build(), b = SPECIES[name](mulberry32(seed), L1).build(), c = SPECIES[name](mulberry32(seed), name === 'casuarina' ? LC : LS).build(); // 木麻黃枝葉本來就稀，影子不能再減
+      const a = list[name](mulberry32(seed), L0).build(), b = list[name](mulberry32(seed), L1).build(), c = list[name](mulberry32(seed), name === 'casuarina' ? LC : LS).build(); // 木麻黃枝葉本來就稀，影子不能再減
       SP_ID[name].push(VEG.sv.length);
-      VEG.sv.push({ name, lod0: a, lod1: b, lodS: c, R: a.R, layer: VEG.sv.length, n0: 0, n1: 0, d0: new Float32Array(256 * 8), d1: new Float32Array(1024 * 8), noBill: ['shrub', 'scrub', 'rock', 'sisal'].includes(name) });
+      VEG.sv.push({ name, lod0: a, lod1: b, lodS: c, R: a.R, layer: VEG.sv.length, n0: 0, n1: 0, d0: new Float32Array(256 * 8), d1: new Float32Array(1024 * 8), noBill: ['shrub', 'scrub', 'rock', 'sisal', 'slate'].includes(name) });
     }
   }
-  // 遠景貼片（impostor）烘焙
+}
+// 遠景貼片（impostor）烘焙：每個樹種從正面拍一張
+function bakeImpostors() {
   const S = 256, n = VEG.sv.length;
-  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
+  const tex = gl.createTexture(); if (VEG.impTex) gl.deleteTexture(VEG.impTex); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex);
   gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 9, gl.SRGB8_ALPHA8, S, S, n);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -324,6 +336,9 @@ function buildVegMeshes() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb); gl.deleteRenderbuffer(rb); gl.deleteBuffer(one);
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, tex); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   VEG.impTex = tex;
+}
+function buildVegMeshes() {
+  addSpecies(SPECIES, 100); bakeImpostors();
   // billboard quad
   const bq = mkVAO([{ loc: 0, data: new Float32Array([-1, 0, 1, 0, 1, 1, -1, 1]), size: 2 }], new Uint16Array([0, 1, 2, 0, 2, 3]));
   bq.instBuf = gl.createBuffer(); gl.bindVertexArray(bq.vao); gl.bindBuffer(gl.ARRAY_BUFFER, bq.instBuf);
@@ -331,16 +346,10 @@ function buildVegMeshes() {
   gl.enableVertexAttribArray(6); gl.vertexAttribPointer(6, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(6, 1); gl.bindVertexArray(null);
   VEG.bill = bq; VEG.billData = new Float32Array(16384 * 8); VEG.billN = 0;
   // 地被網格
-  const mkCross = (layer, w, h, nq, tint, nrmUp) => { const vb = new VB();
-    for (let q = 0; q < nq; q++) { const a = q / nq * PI, c = Math.cos(a), s = Math.sin(a);
-      const i0 = vb.v(-c * w / 2, 0, -s * w / 2, -s * 0.25, nrmUp, c * 0.25, 0, 0, layer, tint[0] * 0.75, tint[1] * 0.75, tint[2] * 0.75, 0), i1 = vb.v(c * w / 2, 0, s * w / 2, -s * 0.25, nrmUp, c * 0.25, 1, 0, layer, tint[0] * 0.75, tint[1] * 0.75, tint[2] * 0.75, 0),
-        i2 = vb.v(c * w / 2, h, s * w / 2, -s * 0.25, nrmUp, c * 0.25, 1, 1, layer, tint[0], tint[1], tint[2], 1), i3 = vb.v(-c * w / 2, h, -s * w / 2, -s * 0.25, nrmUp, c * 0.25, 0, 1, layer, tint[0], tint[1], tint[2], 1);
-      vb.quad(i0, i1, i2, i3); }
-    return vb.build(); };
-  VEG.cover.grass = { mesh: mkCross(LEAF.GRASS, 0.86, 0.4, 3, [0.62, 0.64, 0.58], 1), fade: 'grass', tint: 1 };
-  VEG.cover.turf = { mesh: mkCross(LEAF.TURF, 1.25, 0.34, 3, [0.6, 0.62, 0.58], 1), fade: 'grass', tint: 1 };
-  VEG.cover.silver = { mesh: mkCross(LEAF.SILVER, 1.8, 2.0, 3, [0.7, 0.72, 0.66], 0.9), fade: 'grass2' };
-  VEG.cover.pine = { mesh: mkCross(LEAF.PINE, 1.25, 0.82, 3, [0.8, 0.82, 0.78], 1), fade: 'crop' };
+  VEG.cover.grass = { mesh: vbCross(LEAF.GRASS, 0.86, 0.4, 3, [0.62, 0.64, 0.58], 1), fade: 'grass', tint: 1 };
+  VEG.cover.turf = { mesh: vbCross(LEAF.TURF, 1.25, 0.34, 3, [0.6, 0.62, 0.58], 1), fade: 'grass', tint: 1 };
+  VEG.cover.silver = { mesh: vbCross(LEAF.SILVER, 1.8, 2.0, 3, [0.7, 0.72, 0.66], 0.9), fade: 'grass2' };
+  VEG.cover.pine = { mesh: vbCross(LEAF.PINE, 1.25, 0.82, 3, [0.8, 0.82, 0.78], 1), fade: 'crop' };
   { const vb = new VB(), R = mulberry32(77), prof = [[-0.56, 0], [-0.6, 0.36], [-0.5, 0.64], [-0.24, 0.8], [0.02, 0.83], [0.27, 0.79], [0.52, 0.62], [0.6, 0.34], [0.56, 0]], n = prof.length, NS = 6, Lh = 3.02;
     for (let e = 0; e <= NS; e++) for (let k = 0; k < n; k++) { const p = prof[k], a = prof[Math.max(0, k - 1)], b = prof[Math.min(n - 1, k + 1)]; let nx = (b[1] - a[1]), ny = -(b[0] - a[0]); const l = Math.hypot(nx, ny) || 1; nx = -nx / l; ny = Math.abs(ny / l) + 0.15;
       const mid = e > 0 && e < NS && k > 0 && k < n - 1, j = mid ? 0.86 + R() * 0.26 : 0.97, nz = mid ? (R() - 0.5) * 0.7 : 0, sh = 0.42 + 0.58 * sat(p[1] / 0.8), up = smooth(0.6, 0.83, p[1]) * (0.8 + R() * 0.4);
@@ -366,13 +375,17 @@ function placeVegetation() {
   VEG.chunks = [];
   const CHS = VEG.CHS, R = mulberry32(20261116), tr = {}, zp = {};
   const nCh = Math.ceil((TR.n - 1) / CHS);
-  for (let c = 0; c < nCh; c++) { const im = Math.min(TR.n - 1, c * CHS + CHS / 2 | 0); VEG.chunks.push({ trees: [], cover: { grass: [], turf: [], silver: [], pine: [], tea: [] }, cx: TR.x[im], cy: TR.y[im], cz: TR.z[im], r: 190 }); }
+  for (let c = 0; c < nCh; c++) { const im = Math.min(TR.n - 1, c * CHS + CHS / 2 | 0); VEG.chunks.push({ trees: [], cover: { grass: [], turf: [], silver: [], pine: [], tea: [], bamboo: [], lily: [] }, cx: TR.x[im], cy: TR.y[im], cz: TR.z[im], r: 190 }); }
   const lattice = new Set();
   const addTree = (name, x, z, scale, s) => {
     if (signHidden(x, z)) return;
     const ids = SP_ID[name], sv = ids[(R() * ids.length) | 0];
     if (ROUTE.bridge(s) > 0.01) { const gi = gridIdx(x, z); if (gi < 0 || Math.abs(TG.D[gi]) < 20) return; } // 橋邊不種樹
     const ch = VEG.chunks[clamp(Math.floor(s / DS / CHS), 0, nCh - 1)];
+    if (ROUTE.alpine) { // 冷杉的枝條從根部就長出來：靠路太近的往外移，枝條不伸過護欄
+      const t = trackAt(TG.S[gridIdx(x, z)], ALP.t), d = (x - t.x) * t.nx + (z - t.z) * t.nz, k = t.hw + BARRIER_OFF + 0.25 + VEG.sv[sv].lod0.C * scale - Math.abs(d);
+      if (k > 0) { x += t.nx * Math.sign(d) * k; z += t.nz * Math.sign(d) * k; }
+    }
     ch.trees.push(x, groundY(x, z) - 0.05, z, scale, R() * TAU, R(), sv);
   };
   const okSpot = (x, z, s, minD) => {
@@ -418,19 +431,21 @@ function placeVegetation() {
           }
         }
         else if (lu === LU.TEA || lu === LU.PINE || lu === LU.VEG) { if (r < 0.022) addTree(zn.id === 'tea' || zn.id === 'plateau' ? (R() < 0.7 ? 'betel' : 'broad') : 'broad', x, z, 0.9 + R() * 0.3, ss); }
-        else if (lu === LU.PASTURE) { if (r < (zn.pastureP === undefined ? 0.05 : zn.pastureP)) addTree(zn.pasture || (R() < 0.7 ? 'broad' : 'acacia'), x, z, 0.9 + R() * 0.4, ss); else if (zn.rocks) { const cl = vnoise(x / 34, z / 34, 95); if (cl > 0.6 && r < 0.05 + (cl - 0.6) * 1.1) { const q = R(); addTree(q < 0.3 ? 'rock' : q < 0.62 ? 'scrub' : q < 0.82 ? 'pandanus' : 'sisal', x, z, 0.55 + R() * 0.7, ss); } } }
+        else if (lu === LU.PASTURE) { if (r < (zn.pastureP === undefined ? 0.05 : zn.pastureP)) addTree(zn.pasture || (R() < 0.7 ? 'broad' : 'acacia'), x, z, 0.9 + R() * 0.4, ss); else if (ROUTE.alpine) { const cl = vnoise(x / 30, z / 30, 95); if (cl > 0.56 && r < 0.06 + (cl - 0.56) * 1.5) { const q = R(); addTree(q < 0.16 ? 'slate' : q < 0.5 ? 'juniper' : q < 0.76 ? 'rhodoR' : 'rhodoW', x, z, 0.7 + R() * 0.6, ss); } } else if (zn.rocks) { const cl = vnoise(x / 34, z / 34, 95); if (cl > 0.6 && r < 0.05 + (cl - 0.6) * 1.1) { const q = R(); addTree(q < 0.3 ? 'rock' : q < 0.62 ? 'scrub' : q < 0.82 ? 'pandanus' : 'sisal', x, z, 0.55 + R() * 0.7, ss); } } }
         else if (lu === LU.SCRUB) { const cl = vnoise(x / 17, z / 17, 93); if (r < 0.62 * fall) addTree(cl > 0.62 ? 'pandanus' : cl < 0.16 ? 'hibiscus' : R() < 0.14 ? 'sisal' : 'scrub', x, z, 0.75 + R() * 0.5, ss); }
+        else if (lu === LU.ROCK) { if (r < 0.3 * fall) addTree(R() < 0.85 ? 'slate' : 'juniper', x, z, 0.5 + R() * R() * 1.5, ss); }
         else if (lu === LU.TOWN) { if (r < 0.06) addTree(R() < 0.5 ? 'banana' : 'broad', x, z, 0.8 + R() * 0.3, ss); }
       }
     }
   }
+  if (ROUTE.alpine) alpineForest(nCh);
   // 路緣草叢、芒草、灌叢
   for (let i = 30; i < TR.n - 10; i++) {
     const s = i * DS; trackAt(s, tr); const zn = zoneOf(s); if (zn.id === 'city' || zn.id === 'town' || zn.town || zn.nograss || ROUTE.bridge(s) > 0.2 || inJunction(s, 8)) continue;
-    const ch = VEG.chunks[clamp(Math.floor(i / CHS), 0, nCh - 1)]; zoneParams(s, zp);
+    const ch = VEG.chunks[clamp(Math.floor(i / CHS), 0, nCh - 1)]; zoneParams(s, zp); if (ROUTE.alpine) alpineCover(ch, s, tr, R);
     for (let sd = -1; sd <= 1; sd += 2) {
       const gk = zn.grassy ? 'turf' : 'grass';
-      for (let k = 0; k < 15; k++) { // 越靠近路面越密、越矮
+      for (let k = 0; k < (ROUTE.alpine ? 0 : 15); k++) { // 越靠近路面越密、越矮
         const e = R(), o = k < 4 ? 0.7 + R() * 0.8 : 1.6 + e * e * 9.5, d = sd * (tr.hw + o), ss = s + R() * DS, t2 = trackAt(ss, VEG._t);
         const x = t2.x + t2.nx * d, z = t2.z + t2.nz * d; const gi = gridIdx(x, z); if (gi < 0 || (TG.MASK[gi] & 1)) continue;
         if (k >= 4 && Math.abs(TG.D[gi]) < t2.hw + 0.8) continue;
@@ -439,7 +454,7 @@ function placeVegetation() {
         ch.cover[gk].push(x, y - 0.04, z, (k < 4 ? 0.42 : 0.62) + R() * 0.6, R() * TAU, R(), 1, 0);
       }
       if (R() < (ROUTE.silver)) { const o = 2.4 + R() * 6, d = sd * (tr.hw + o), x = tr.x + tr.nx * d, z = tr.z + tr.nz * d, gi = gridIdx(x, z); if (gi >= 0 && !(TG.MASK[gi] & 1) && Math.abs(TG.D[gi]) > tr.hw + 1.8) ch.cover.silver.push(x, shoulderY(s, d, tr, x, z) - 0.05, z, 0.7 + R() * 0.6, R() * TAU, R(), 1, 0); }
-      if (R() < 0.07 && zn.w[0] > 0.15) { const o = 3.4 + R() * 5, d = sd * (tr.hw + o), x = tr.x + tr.nx * d, z = tr.z + tr.nz * d; if (okSpot(x, z, s, tr.hw + 3) >= 0) addTree(ROUTE.water ? (R() < 0.75 ? 'scrub' : 'shrub') : R() < 0.25 ? 'banana' : 'shrub', x, z, 0.7 + R() * 0.5, s); }
+      if (R() < 0.07 && zn.w[0] > 0.15) { const o = 3.4 + R() * 5, d = sd * (tr.hw + o), x = tr.x + tr.nx * d, z = tr.z + tr.nz * d; if (okSpot(x, z, s, tr.hw + 3) >= 0) addTree(ROUTE.alpine ? pickSpecies([['rhodoR', 0.42], ['rhodoW', 0.33], ['juniper', 0.25]], R()) : ROUTE.water ? (R() < 0.75 ? 'scrub' : 'shrub') : R() < 0.25 ? 'banana' : 'shrub', x, z, 0.7 + R() * 0.5, s); }
     }
   }
   // 茶園與鳳梨田：以世界座標列距排列，與地表著色一致
@@ -549,7 +564,7 @@ function vegDepth() {
   vegBn = bn; const P = vegStart(); vegUpload();
   gl.uniform1f(P.u('uPre'), 1); gl.colorMask(false, false, false, false); vegDraw(true, false); gl.colorMask(true, true, true, true); gl.enable(gl.CULL_FACE);
 }
-function vegStart() { gl.disable(gl.CULL_FACE); const P = useProg(PROGS.veg); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY); gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, 0); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0); return P; }
+function vegStart() { gl.disable(gl.CULL_FACE); const P = useProg(PROGS.veg); bindTex(0, TEX.leaf, gl.TEXTURE_2D_ARRAY); gl.uniform4f(P.u('uFade'), 1e8, 2e8, 1, ROUTE.alpine ? 1 : 0); gl.uniform4f(P.u('uGrass'), 0, 0, 0, 0); return P; }
 // 第二趟：樹木只替最前面、真正看得到的那一片上色；接著是草叢、茶樹與遠景貼片
 function vegColor() {
   const q = REN.q, pl = CAM.planes, cp = CAM.pos, bn = vegBn, bd = VEG.billData; let P = vegStart();
@@ -558,7 +573,7 @@ function vegColor() {
   // 地被
   const fades = { grass: [q.grass * 0.55, q.grass], grass2: [q.grass * 1.2, q.grass * 2], crop: [q.crop * 0.75, q.crop] };
   for (const key in VEG.cover) {
-    const fd = fades[VEG.cover[key].fade]; if (fd[1] <= 2) continue; gl.uniform4f(P.u('uFade'), fd[0], fd[1], key === 'tea' ? 0 : 1, 0); gl.uniform4f(P.u('uGrass'), ROUTE.dry, VEG.cover[key].tint || 0, 0, 0);
+    const fd = fades[VEG.cover[key].fade]; if (fd[1] <= 2) continue; gl.uniform4f(P.u('uFade'), fd[0], fd[1], key === 'tea' ? 0 : 1, 0); gl.uniform4f(P.u('uGrass'), ROUTE.dry, VEG.cover[key].tint || 0, 0, key === 'bamboo' ? 1 : 0);
     if (key === 'tea') gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE);
     for (const ch of VEG.chunks) {
       const cv = ch.cover[key]; if (!cv) continue;

@@ -39,13 +39,14 @@ body.show-menu #menu{display:flex}
 .panel{pointer-events:auto;width:min(440px,100%);height:100%;overflow-y:auto;padding:22px 22px 18px;background:linear-gradient(90deg,rgba(8,20,13,.93),rgba(8,20,13,.82) 80%,rgba(8,20,13,0));display:flex;flex-direction:column;gap:14px;touch-action:pan-y}
 .brand{display:flex;gap:14px;align-items:center}
 .brand .shield{width:66px;height:66px;font-size:34px;flex:none}
-h1{margin:0;font-size:32px;font-weight:900;letter-spacing:.04em;line-height:1.1;text-wrap:balance}
+h1{margin:0;font-size:32px;font-weight:900;letter-spacing:.04em;line-height:1.1;text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere}
 .brand small{display:block;font-size:12.5px;color:var(--line);font-weight:700;letter-spacing:.14em;margin-top:5px}
 .lede{margin:0;font-size:13.5px;line-height:1.7;color:#d5d8d2;max-width:36em}
 .grp{display:grid;gap:6px}
 .grp>span{font-size:12px;letter-spacing:.2em;color:var(--mute);font-weight:700}
 .seg{display:flex;gap:6px;flex-wrap:wrap}
 .seg button{flex:1 1 0;min-width:86px;padding:8px 8px;background:rgba(242,241,234,.07);border:1.5px solid rgba(242,241,234,.22);border-radius:6px;font-weight:700;font-size:14.5px;text-align:left;line-height:1.25}
+#sRoute button{flex-basis:calc(50% - 3px)}
 .seg button small{display:block;font-weight:500;font-size:11px;color:var(--mute);margin-top:2px}
 .seg button[aria-pressed=true]{background:var(--sign);border-color:#fff}
 .seg button[aria-pressed=true] small{color:#cfe6d6}
@@ -225,7 +226,7 @@ body.hud-on #h-top{display:flex}
 <div id="menu"><div class="panel">
   <div class="brand"><span class="shield">139</span><div><h1><span id="rTitle">139 稜線</span> 房車賽</h1><small id="rSub"></small></div></div>
   <div class="grp"><span>路線</span><div class="seg" id="sRoute">
-    <button data-v="r139" aria-pressed="false">139 稜線<small>山稜・茶園　9.4&nbsp;km</small></button><button data-v="kenting" aria-pressed="true">墾丁 台26<small>珊瑚礁海岸　9&nbsp;km</small></button><button data-v="dapeng" aria-pressed="false">大鵬灣<small>潟湖・賽道　7.5&nbsp;km</small></button></div></div>
+    <button data-v="r139" aria-pressed="false">139 稜線<small>山稜・茶園　9.4&nbsp;km</small></button><button data-v="kenting" aria-pressed="true">墾丁 台26<small>珊瑚礁海岸　9&nbsp;km</small></button><button data-v="dapeng" aria-pressed="false">大鵬灣<small>潟湖・賽道　7.5&nbsp;km</small></button><button data-v="hehuan" aria-pressed="false">合歡山 台14甲<small>高山・雲海　8.7&nbsp;km</small></button></div></div>
   <p class="tip-rotate">建議把手機橫放：畫面更寬、操作更順手（直式也可以玩）。</p>
   <p class="lede" id="rDesc"></p>
   <div class="grp"><span>模式</span><div class="seg" id="sMode">

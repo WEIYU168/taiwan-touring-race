@@ -307,7 +307,8 @@ function uploadUBO(vp) {
   d[56] = SKY.sunCol[0]; d[57] = SKY.sunCol[1]; d[58] = SKY.sunCol[2]; d[59] = t.exposure;
   d[60] = SKY.ambSky[0]; d[61] = SKY.ambSky[1]; d[62] = SKY.ambSky[2]; d[63] = 1;
   d[64] = SKY.ambGnd[0]; d[65] = SKY.ambGnd[1]; d[66] = SKY.ambGnd[2]; d[67] = REN.canopy || 0;
-  d[68] = t.fog[0]; d[69] = t.fog[1]; d[70] = t.fog[2]; d[71] = t.fog[3] + (REN.fogBoost || 0) * 0.021;
+  const A = ROUTE && ROUTE.air; // 高山路線：霧氣沉在雲海那一層，山上空氣清透
+  d[68] = t.fog[0]; d[69] = t.fog[1]; d[70] = A ? A[0] : t.fog[2]; d[71] = t.fog[3] * (A ? A[1] : 1) + (REN.fogBoost || 0) * 0.021;
   d[72] = 1; d[73] = 1; d[74] = 1; d[75] = (REN.fogBoost || 0) * 0.9;
   d[76] = 1 / REN.sh[0].size; d[77] = 1 / REN.sh[1].size; d[78] = REN.shC[0][3]; d[79] = REN.q.sh1 ? REN.shC[1][3] : 0;
   d[80] = 0; d[81] = REN.lightsOn; d[82] = 0; d[83] = 0;
@@ -333,7 +334,7 @@ function drawTerrainAndRoad() {
   bindTex(0, TEX.ground, gl.TEXTURE_2D_ARRAY);
   const W = ROUTE.water;
   gl.uniform4f(P.u('uSea'), ROUTE.sea, W ? 1 : 0, 0, 0);
-  gl.uniform3fv(P.u('uSoil'), ROUTE.soil); gl.uniform4f(P.u('uStyle'), ROUTE.dry, 0, ROUTE.ponds, ROUTE.limestone);
+  gl.uniform3fv(P.u('uSoil'), ROUTE.soil); gl.uniform4f(P.u('uStyle'), ROUTE.dry, ROUTE.alpine ? 1 : 0, ROUTE.ponds, ROUTE.limestone);
   gl.disable(gl.CULL_FACE);
   for (const c of vis) if (c.d < REN.q.terr) runAdd(c.sh.g[0], c.sh.g[1]); runDraw(ROAD.mSh);
   gl.enable(gl.CULL_FACE);
@@ -342,7 +343,7 @@ function drawTerrainAndRoad() {
     if (!any) continue;
     TERRAIN.lod.forEach((L, l) => { for (const c of G.chunks) if (c.l === l) runAdd(L.o + c.j * L.n, L.n); }); runDraw({ vao: G.vao, itype: gl.UNSIGNED_SHORT });
   }
-  for (const m of [TERRAIN.mid, TERRAIN.far]) { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); }
+  for (const m of [TERRAIN.mid, TERRAIN.far]) if (m.tiles) drawTiles(m); else { gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, m.itype, 0); }
 }
 function drawDecals() {
   if (!ROAD.decals) return;
@@ -394,7 +395,7 @@ function renderFrame(dt) {
   for (const fn of SCENE.opaque) fn(0);
   drawTerrainAndRoad();
   for (const fn of SCENE.opaque) fn(1);
-  drawSea();
+  drawSea(); drawClouds();
   gl.disable(gl.CULL_FACE);
   drawSky(CAM);
   gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);

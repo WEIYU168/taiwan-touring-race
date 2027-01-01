@@ -153,9 +153,10 @@ function terrainAttrs(lu, orient, slope, ad, hw) {
     case LU.SAND: a[10] = 1; break;
     case LU.POND: break;
     case LU.SCRUB: a[3] = 0.45; break;
+    case LU.ROCK: a[6] = 1; break;
   }
   if (ad < hw + 9) { const k = 1 - smooth(hw + 4, hw + 9, ad); for (let i = 0; i < 7; i++) a[i] *= 1 - k; a[9] *= 1 - k; }
-  a[6] = smooth(ROUTE.bare[0], ROUTE.bare[1], slope);
+  a[6] = Math.max(a[6], smooth(ROUTE.bare[0], ROUTE.bare[1], slope));
   return a;
 }
 terrainAttrs.o = new Float32Array(12);
@@ -168,8 +169,9 @@ function shoreAttrs(a, x, z, h, s, d) {
   const k = 1 - Math.max(ks, kr); for (const i of [0, 1, 2, 3, 4, 9]) a[i] *= k;
   return a;
 }
+const sunkY = () => ROUTE.cloud ? ROUTE.cloud.y - 190 : -1e9; // 埋在雲海底下、完全看不到的地面不必畫
 function gridMesh(x0, z0, cell, nx, nz, hAt, attr, skirt) { // 中景／遠景的規則網格
-  const N = nx * nz, H = new Float32Array(N), Hr = new Float32Array(N);
+  const N = nx * nz, H = new Float32Array(N), Hr = new Float32Array(N), low = sunkY();
   for (let gz = 0; gz < nz; gz++) for (let gx = 0; gx < nx; gx++) { const o = gz * nx + gx, r = hAt(x0 + gx * cell, z0 + gz * cell); H[o] = r[0]; Hr[o] = r[0] - r[1]; }
   const P = new Float32Array(N * 3), Nn = new Int8Array(N * 4), M0 = new Uint8Array(N * 4), M1 = new Uint8Array(N * 4), M2 = new Uint8Array(N * 4);
   for (let gz = 0; gz < nz; gz++) for (let gx = 0; gx < nx; gx++) {
@@ -178,14 +180,34 @@ function gridMesh(x0, z0, cell, nx, nz, hAt, attr, skirt) { // 中景／遠景�
     const hl = H[gz * nx + Math.max(0, gx - 1)], hr = H[gz * nx + Math.min(nx - 1, gx + 1)], hu = H[Math.max(0, gz - 1) * nx + gx], hd = H[Math.min(nz - 1, gz + 1) * nx + gx];
     const l = Math.hypot(hl - hr, 2 * cell, hu - hd);
     Nn[o * 4] = (hl - hr) / l * 127; Nn[o * 4 + 1] = 2 * cell / l * 127; Nn[o * 4 + 2] = (hu - hd) / l * 127;
+    if (H[o] < low) continue;
     const a = attr(x, z, H[o], Math.hypot(hl - hr, hu - hd) / (2 * cell));
     for (let j = 0; j < 4; j++) { M0[o * 4 + j] = sat(a[j]) * 255; M1[o * 4 + j] = sat(a[4 + j]) * 255; M2[o * 4 + j] = sat(a[8 + j]) * 255; }
   }
   const idx = new Uint32Array((nx - 1) * (nz - 1) * 6); let k = 0;
-  for (let gz = 0; gz < nz - 1; gz++) for (let gx = 0; gx < nx - 1; gx++) { const a = gz * nx + gx; idx[k++] = a; idx[k++] = a + nx; idx[k++] = a + nx + 1; idx[k++] = a; idx[k++] = a + nx + 1; idx[k++] = a + 1; }
-  return mkVAO([{ loc: 0, data: P, size: 3 }, { loc: 1, data: Nn, size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: M0, size: 4, type: gl.UNSIGNED_BYTE, norm: true },
-  { loc: 4, data: M1, size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: M2, size: 4, type: gl.UNSIGNED_BYTE, norm: true }], idx);
+  for (let gz = 0; gz < nz - 1; gz++) for (let gx = 0; gx < nx - 1; gx++) { const a = gz * nx + gx; if (H[a] < low && H[a + 1] < low && H[a + nx] < low && H[a + nx + 1] < low) continue; idx[k++] = a; idx[k++] = a + nx; idx[k++] = a + nx + 1; idx[k++] = a; idx[k++] = a + nx + 1; idx[k++] = a + 1; }
+  let A = [P, Nn, M0, M1, M2], I = idx, tiles = null;
+  if (k < idx.length) { // 有省略的格子：只留用得到的頂點
+    const at = new Int32Array(N).fill(-1); let n = 0; I = idx.slice(0, k); for (let i = 0; i < k; i++) { const o = I[i]; if (at[o] < 0) at[o] = n++; I[i] = at[o]; }
+    A = A.map((a, j) => { const w = j ? 4 : 3, b = new a.constructor(n * w); for (let o = 0; o < N; o++) if (at[o] >= 0) for (let q = 0; q < w; q++) b[at[o] * w + q] = a[o * w + q]; return b; });
+    const q = A[0], t = tileMesh(I, 1900, i => [q[i * 3], q[i * 3 + 1], q[i * 3 + 2]]); I = t.idx; tiles = t.tiles;
+  }
+  const m = mkVAO([{ loc: 0, data: A[0], size: 3 }, { loc: 1, data: A[1], size: 4, type: gl.BYTE, norm: true }, { loc: 3, data: A[2], size: 4, type: gl.UNSIGNED_BYTE, norm: true },
+  { loc: 4, data: A[3], size: 4, type: gl.UNSIGNED_BYTE, norm: true }, { loc: 5, data: A[4], size: 4, type: gl.UNSIGNED_BYTE, norm: true }], I);
+  if (tiles) m.tiles = tiles; return m;
 }
+// 把大片網格的三角形分成一塊一塊（邊長 T 公尺），畫的時候可以略過鏡頭外的；pos(i) 回傳頂點的 [x, y, z]
+function tileMesh(I, T, pos, pad = 0) {
+  const B = new Map(), out = new I.constructor(I.length), tiles = []; let o = 0;
+  for (let k = 0; k < I.length; k += 3) { const p = pos(I[k]), key = Math.floor(p[0] / T) * 4096 + Math.floor(p[2] / T); let b = B.get(key); if (!b) B.set(key, b = []); b.push(k); }
+  for (const b of B.values()) {
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], o0 = o;
+    for (const k of b) for (let q = 0; q < 3; q++) { const v = out[o++] = I[k + q], p = pos(v); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], p[a]); hi[a] = Math.max(hi[a], p[a]); } }
+    tiles.push({ o: o0, n: o - o0, cx: (lo[0] + hi[0]) / 2, cy: (lo[1] + hi[1]) / 2, cz: (lo[2] + hi[2]) / 2, r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + pad });
+  }
+  return { idx: out, tiles };
+}
+function drawTiles(m) { for (const t of m.tiles) if (sphereInFrustum(CAM.planes, t.cx, t.cy, t.cz, t.r)) runAdd(t.o, t.n); runDraw(m); }
 
 function buildTerrainMeshes() {
   const cell = TG.cell, C = TG.chunk, nx = TG.nx, nz = TG.nz, V = C + 1;
@@ -214,7 +236,7 @@ function buildTerrainMeshes() {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, TERRAIN.ib); gl.bindVertexArray(null); TERRAIN.groups.push({ vao, chunks: grp }); grp = [];
   };
   // render heights (下挖路肩帶)
-  const HR = new Float32Array(nx * nz);
+  const HR = new Float32Array(nx * nz), low = sunkY();
   const tr = {};
   for (let o = 0; o < nx * nz; o++) {
     let h = TG.H[o];
@@ -243,6 +265,7 @@ function buildTerrainMeshes() {
       else { a = terrainAttrs(TG.LU[o], TG.OR[o], slope, ad, hw); if (TG.MASK[o] & 2) { const k = 1 - smooth(0.06, 0.15, slope); if (k > 0) { for (let q = 0; q < 7; q++) a[q] *= 1 - k; a[9] *= 1 - k; a[5] = k; } } shoreAttrs(a, wx, wz, TG.H[o], TG.S[o], TG.D[o]); }
       for (let j = 0; j < 4; j++) { M0[k * 4 + j] = a[j] * 255; M1[k * 4 + j] = a[4 + j] * 255; M2[k * 4 + j] = a[8 + j] * 255; }
     }
+    if (y1 < low) continue;
     // skirts
     const sk = (e, i, src) => {
       const k = V * V + e * V + i;
@@ -264,32 +287,39 @@ function buildTerrainMeshes() {
 // 路廊以外（中景、遠景）的地表：依真實高程與坡度判斷平原、草原、森林
 const _ba = new Float32Array(12);
 function backAttrs(x, z, h, slope) {
-  const a = _ba; a.fill(0); a[7] = patchAt(x, z).o;
+  const a = _ba; a.fill(0);
+  if (ROUTE.alpine) { const q = alpineAt(x, z, h); a[3] = q.w * (1 - q.r); a[6] = Math.max(q.r, smooth(0.95, 1.5, slope)); return a; }
+  a[7] = patchAt(x, z).o;
   const flat = 1 - smooth(0.05, 0.14, slope), plain = ROUTE.plainPatch ? flat * (1 - smooth(ROUTE.plainTop * 0.7, ROUTE.plainTop, h)) : 0;
   const open = ROUTE.openLand * (1 - smooth(0.18, 0.42, slope)) * smooth(0.42, 0.56, fbm(x / 420, z / 420, 3, 61));
   a[8] = plain; a[3] = (1 - plain) * (1 - open); a[6] = smooth(0.75, 1.2, slope);
   return ROUTE.water ? shoreAttrs(a, x, z, h, -1, 0) : a;
 }
 function buildBackTerrain() {
-  const nt = TR.n, R = TG.R, far = R + 130, near = (x, z) => { let b = 1e18; for (let i = 0; i < nt; i += 14) { const dx = x - TR.x[i], dz = z - TR.z[i], d = dx * dx + dz * dz; if (d < b) b = d; if (d > far * far) i += 14 * Math.floor((Math.sqrt(d) - far) / (14 * TR.seg)); } return Math.sqrt(b); }; // 超過 far 的不需要準確值：離得遠就一次跳過好幾點
+  const nt = TR.n, R = TG.R, near = (x, z, far = R + 130) => { let b = 1e18; for (let i = 0; i < nt; i += 14) { const dx = x - TR.x[i], dz = z - TR.z[i], d = dx * dx + dz * dz; if (d < b) b = d; if (d > far * far) i += 14 * Math.floor((Math.sqrt(d) - far) / (14 * TR.seg)); } return Math.sqrt(b); }; // 超過 far 的不需要準確值：離得遠就一次跳過好幾點
   const c = 30, x0 = TG.x0, z0 = TG.z0, nx = Math.ceil((TG.nx - 1) * TG.cell / c) + 1, nz = Math.ceil((TG.nz - 1) * TG.cell / c) + 1;
   // 中景（30 m 一格）在路廊附近只是墊在細地形下面：每個點都要低過周圍一格內整過地的細地形，
   // 否則公路切進山壁的地方，粗網格會直接跨過路面，把路和車蓋進草坡裡
+  // 高山：遠處的高程資料一格 128 公尺，補上山脊與沖蝕溝的細節，稜線才銳利；公路附近維持原始高程
+  const crag = (x, z) => { if (!ROUTE.alpine) return 0; const t = smooth(R + 150, R + 600, near(x, z, R + 600)); return t > 0 ? (ridged(x / 640, z / 640, 4, 301) - 0.5) * 78 * t : 0; };
   const k = c / TG.cell, under = (x, z) => { const gx = Math.round((x - TG.x0) / TG.cell), gz = Math.round((z - TG.z0) / TG.cell); let m = 1e9; for (let j = Math.max(0, gz - k); j <= Math.min(TG.nz - 1, gz + k); j++) for (let i = Math.max(0, gx - k); i <= Math.min(TG.nx - 1, gx + k); i++) m = Math.min(m, TG.HR[j * TG.nx + i]); return m - 1.5; };
-  TERRAIN.mid = gridMesh(x0, z0, c, nx, nz, (x, z) => { const h = demAt(x, z), d = near(x, z), low = 9 * (1 - smooth(R - 80, far, d)); return [h, d < 140 ? Math.max(low, h - under(x, z)) : low]; }, backAttrs, 60);
-  const F = GEO.cur.far, fc = F.c, x1 = x0 + (nx - 1) * c, z1 = z0 + (nz - 1) * c;
-  TERRAIN.far = gridMesh(F.x0 + fc * 2, F.z0 + fc * 2, fc, F.nx - 4, F.nz - 4, (x, z) => { const e = Math.min(x - x0, x1 - x, z - z0, z1 - z); return [demAt(x, z), e > 0 ? 24 + 70 * smooth(fc, fc * 2.5, e) : 0]; }, backAttrs, 0);
+  TERRAIN.mid = gridMesh(x0, z0, c, nx, nz, (x, z) => { const h = demAt(x, z) + crag(x, z), d = near(x, z), low = 9 * (1 - smooth(R - 80, R + 130, d)); return [h, d < 140 ? Math.max(low, h - under(x, z)) : low]; }, backAttrs, 60);
+  const F = GEO.cur.far, fc = F.c, x1 = x0 + (nx - 1) * c, z1 = z0 + (nz - 1) * c, fs = ROUTE.alpine && !REN.touch ? 2 : 1;
+  TERRAIN.far = gridMesh(F.x0 + fc * 2, F.z0 + fc * 2, fc / fs, (F.nx - 5) * fs + 1, (F.nz - 5) * fs + 1, (x, z) => { const e = Math.min(x - x0, x1 - x, z - z0, z1 - z); return [demAt(x, z) + (e > 400 ? 0 : crag(x, z)), e > 0 ? 24 + 70 * smooth(fc, fc * 2.5, e) : 0]; }, backAttrs, 0);
 }
 
 const TERRAIN_VS = GLSL_HEAD + `
 layout(location=0) in vec3 aPos; layout(location=1) in vec4 aNrm; layout(location=3) in vec4 aM0; layout(location=4) in vec4 aM1; layout(location=5) in vec4 aM2;
 out vec3 vW; out vec3 vN; out vec4 vM0; out vec4 vM1; out vec4 vM2;
 void main(){ vW = aPos; vN = aNrm.xyz; vM0 = aM0; vM1 = aM1; vM2 = aM2; gl_Position = uViewProj * vec4(aPos, 1.); }`;
-const TERRAIN_FS = GLSL_HEAD + GLSL_LIGHT + `
+// 箭竹草坡的顏色：大塊深淺不一的黃綠色，地表與路邊的竹叢共用（l：1 公尺見方的貼圖該用第幾層縮圖）
+const GLSL_ALP = `
+vec3 alpGrass(vec2 p, float l){ float w = textureLod(uNoise, p/1130., max(l - 10.1, 0.)).g*.4 + textureLod(uNoise, mat2(.8,.6,-.6,.8)*p/410., max(l - 8.7, 0.)).r*.34 + textureLod(uNoise, p/61., max(l - 5.9, 0.)).r*.26; return mix(vec3(.064,.086,.030), vec3(.148,.146,.056), smoothstep(.34, .66, w)); }`;
+const TERRAIN_FS = GLSL_HEAD + GLSL_LIGHT + GLSL_ALP + `
 uniform sampler2DArray uTex0;
 uniform vec4 uSea; uniform vec3 uSoil; uniform vec4 uStyle;
 vec3 grassTint(float dry){ return mix(vec3(.64,.71,.68), vec3(1.16,.89,.96), dry); }
-// // uStyle: 草地乾枯度, 地表濕潤, 平原魚塭比例, 岩石色（0 紅土 1 珊瑚石灰岩）
+// uStyle: 草地乾枯度, 高山（1＝箭竹草坡、冷杉林、板岩）, 平原魚塭比例, 岩石色（0 紅土 1 珊瑚石灰岩）
 in vec3 vW; in vec3 vN; in vec4 vM0; in vec4 vM1; in vec4 vM2;
 out vec4 oCol;
 float hash21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
@@ -328,6 +358,8 @@ void main(){
   float dry = clamp(uStyle.x + (nzA.r - .5)*.9 + (nzB.b - .5)*.5, 0., 1.);
   grass = desat(grass, .7) * grassTint(dry) * mix(.8, 1.16, nzC.g);
   grass *= mix(1., .62 + .76*texture(uNoise, uv/7.7).r, .55); // 草叢間的明暗
+  bool alp = uStyle.y > .5;
+  if(alp) grass = mix(grass*vec3(.96,.9,.78), alpGrass(uv, nl)*mix(.74, 1.2, nzC.g), mix(.7, .93, smoothstep(120., 900., dist))); // 玉山箭竹：黃綠色的草坡，遠看像絨布
   vec3 soil = uSoil*.2; if(vM0.r + vM0.g + vM0.b + vM1.r + vM1.b > .004 || uStyle.w > .5) soil = gtexG(1., uv, 4.3, dk, near) * mix(.82, 1.12, nzB.r) * uSoil;
   vec3 col = grass;
   if(uStyle.w > .5){ // 龍磐：草原上零星露出的紅土與石灰岩
@@ -359,6 +391,7 @@ void main(){
   col = mix(col, soil, vM0.r * (.6 + .4*nzB.g));
   // 森林：近看落葉林床與下層草本，遠看連綿樹冠
   float cover = vM0.a, farK = smoothstep(90., 230., dist);
+  if(alp) cover = smoothstep(.36, .6, cover + (nzC.b*.55 + nzB.a*.45 - .5)*.75); // 林緣參差不齊，不會糊成一片
   if(cover > .01){
     vec3 litter = desat(gtexG(2., uv, 3.7, dk, near), .55) * vec3(.74,.76,.8) * mix(.75,1.1,nzB.r);
     vec3 under = mix(litter, grass*.8, smoothstep(.22, .6, nzB.b*.6 + nzC.r*.5));
@@ -366,16 +399,19 @@ void main(){
     float c3 = NZ(uv, 7.3).g, c4 = NZ(uv, 140.).b;
     float bump = clamp(.62 + (c1-c2)*2.6, .22, 1.2)*(.62 + .55*c3);
     vec3 can = mix(vec3(.018,.036,.012), vec3(.062,.088,.026), c1*.65 + c4*.35) * bump * mix(vec3(.9,1.,.85), vec3(1.2,1.08,.8), nzA.b) * 1.25;
+    if(alp){ vec2 sd = normalize(uSun.xz + 1e-4)*3.5; float t1 = NZ(uv, 89.).b, t2 = NZ(uv + sd, 89.).b, t3 = NZ(ROT*uv, 47.).a; can = mix(vec3(.008,.017,.011), vec3(.032,.048,.025), clamp(.42 + (t1 - t2)*2.6 + (t3 - .5)*.5 + (c4 - .5)*.5, 0., 1.)); } // 針葉林：一棵棵尖尖的樹頂
     col = mix(col, mix(under, can, farK), cover);
   }
   // 鋪面／砂石地
   if(vM1.g > .01){ vec3 pave = gtexG(3., uv, 5.3, dk, near) * mix(.8,1.05,nzB.g); col = mix(col, pave*.8, vM1.g); }
   // 岩壁與裸露邊坡：岩層方向的條紋
-  if(vM1.b > .01){
+  float rk = vM1.b; if(alp) rk = smoothstep(.4, .6, rk + (nzC.r*.5 + nzB.g*.5 - .5)*.8);
+  if(rk > .01){
     float st = textureLod(uNoise, vec2((uv.x + uv.y)*.011, vW.y*.09 + nzB.r*.35), max(nl - 3., 0.)).r, cr = textureLod(uNoise, vec2((uv.x - uv.y)*.05, vW.y*.03), max(nl - 4., 0.)).g;
     vec3 lime = mix(vec3(.17,.15,.12), vec3(.42,.39,.32), st) * mix(.62, 1.1, cr);
     vec3 rock = mix(soil*mix(.75,1.3,st)*mix(.8,1.1,cr), lime, uStyle.w);
-    col = mix(col, rock, vM1.b * smoothstep(.2, .55, nzC.r*.5 + nzB.g*.4 + vM1.b*.45));
+    if(alp){ rock = mix(vec3(.125,.12,.112), vec3(.31,.29,.255), st*.7 + cr*.3)*(.5 + 1.5*gtexG(7., uv, 5.7, dk, near).g)*mix(.72, 1.12, nzC.b); rock = mix(rock, grass, smoothstep(.56, .72, nzB.b*.5 + nzC.g*.5)*.8); } // 板岩碎石，零星長草
+    col = mix(col, rock, alp ? rk : vM1.b * smoothstep(.2, .55, nzC.r*.5 + nzB.g*.4 + vM1.b*.45));
   }
   // 平原：稻田拼布、聚落
   if(vM2.x > .01){
@@ -409,12 +445,18 @@ void main(){
     col = mix(col, reef*(1. - .55*wet), k);
     n = normalize(n + k*(NZ(uv, 3.3).rgb - .5).xzy*vec3(1.5,0.,1.5)*near);
   }
+  if(alp && dist > 400.){ // 遠山：沖蝕溝與岩稜的細節
+    float e = 16., st = smoothstep(.1, .5, 1. - n.y)*smoothstep(400., 1500., dist);
+    #define GUL(p) (1. - abs(NZ(p, 1350.).g*2. - 1.) + .5 - abs(NZ(p, 1190.).b - .5))
+    if(st > .01){ float r0 = GUL(uv); n = normalize(n + vec3(r0 - GUL(uv + vec2(e, 0.)), 0., r0 - GUL(uv + vec2(0., e)))*(1.9*st)); col *= mix(1., .62 + .42*r0, st*.75); }
+  }
   // 小尺度起伏讓光影更細
   n = normalize(n + (texture(uNoise, uv/2.1).rgb - .5).xzy*vec3(.42,0.,.42)*near);
   float ndl = max(dot(n, uSun.xyz), 0.) * ndlK;
   float sh = shadowAt(vW, normalize(vN));
   float ao = mix(1., .6, cover*(1. - farK));
   vec3 lit = col * (uSunCol.rgb * ndl * sh + ambientL(n) * ao);
+  if(alp) lit += col * uSunCol.rgb * max(uSun.y, 0.) * (.03 + .3*(1. - n.y)) * ao; // 對面向陽草坡與雲海的反光：背光的陡坡不會黑成一團
   // 草尖逆光透亮
   vec3 Vn = V/dist; float back = pow(max(dot(-Vn, uSun.xyz), 0.), 3.) * (1. - cover*.6)*(1. - max(vM2.z, max(vM2.w, max(vM1.g, vM1.b))));
   lit += grass * vec3(1.1,1.05,.55) * uSunCol.rgb * sh * back * .16;

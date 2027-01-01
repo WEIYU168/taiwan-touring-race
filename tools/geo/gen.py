@@ -5,7 +5,9 @@ key=sys.argv[1]
 C={
  'kenting':dict(o=(21.935,120.81),hs=1/1.9,vs=.75,minR=40,cell=16,src='kt.json'),
  'r139':dict(o=(23.96,120.62),hs=1/3.35,vs=.5,minR=30,cell=24,src='r139.json'),
- 'dapeng':dict(o=(22.445,120.47),hs=1/1.5,vs=1,minR=34,cell=9,src='dp.json')}[key]
+ 'dapeng':dict(o=(22.445,120.47),hs=1/1.5,vs=1,minR=34,cell=9,src='dp.json'),
+ 'hehuan':dict(o=(24.145,121.28),hs=1,vs=1,minR=33,cell=18,src='hehuan.json')}[key]
+if key=='hehuan': import hehuan as hh
 la,lo=C['o']; hs=C['hs']; E=load(C['src'])
 W=lambda a,b: tuple(v*hs for v in M(a,b,la,lo))
 hw=[w for w in E if w['type']=='way' and (w.get('tags')or{}).get('highway')]
@@ -14,6 +16,7 @@ if key=='kenting':
 elif key=='r139':
     G,P=graph(hw,la,lo); raw=route(G,P,[(24.0775,120.5455),(24.0530,120.584),(24.0195,120.599),(23.9685,120.6255),(23.9030,120.637),(23.8575,120.6295),(23.8392,120.6345)],la,lo)
     a=raw[-1]; b=M(23.8317,120.6325,la,lo); raw+= [tuple(a[k]+(b[k]-a[k])*t/6 for k in(0,1)) for t in range(1,8)]
+elif key=='hehuan': raw=hh.path(E,la,lo)
 else:
     ring=[w for w in hw if '鵬灣' in w['tags'].get('name','') or w['tags']['highway']=='tertiary']
     G,P=graph(ring,la,lo); raw=route(G,P,[(22.4560,120.4745),(22.4600,120.4600),(22.4522,120.4530),(22.4500,120.4550),(22.4395,120.4720),(22.4335,120.4835),(22.4420,120.4895),(22.4500,120.4878),(22.4550,120.4862)],la,lo)
@@ -72,7 +75,7 @@ def dem(XX,ZZ,z,miss=-60):
             acc+=v*(fx if dx else 1-fx)*(fy if dy else 1-fy)
     out[ok]=acc[ok]; return out
 def blur(a,r):
-    k=np.exp(-np.arange(-3*r,3*r+1)**2/(2*r*r)) if r>0 else np.ones(1);k/=k.sum();b=np.pad(a,((3*r,3*r),(3*r,3*r)),mode='edge')
+    n=math.ceil(3*r);k=np.exp(-np.arange(-n,n+1)**2/(2*r*r)) if r>0 else np.ones(1);k/=k.sum();b=np.pad(a,((n,n),(n,n)),mode='edge')
     b=np.apply_along_axis(lambda v:np.convolve(v,k,'valid'),0,b);return np.apply_along_axis(lambda v:np.convolve(v,k,'valid'),1,b)
 def edt(mask): # distance (cells) to nearest True
     INF=1e12;f=np.where(mask,0.,INF)
@@ -99,10 +102,12 @@ def poly_mask(polys,x0,z0,nx,nz,c,fill=1,base=0):
     return np.asarray(im)
 def geom(w): return [W(g['lat'],g['lon']) for g in w.get('geometry') or []]
 c=C['cell'];x0,z0,nx,nz,XX,ZZ=grid(c,520 if key!='r139' else 620)
-fx0,fz0,fnx,fnz,FX,FZ=grid(256,14600)
+fc=128 if key=='hehuan' else 256; fx0,fz0,fnx,fnz,FX,FZ=grid(fc,11500 if key=='hehuan' else 14600)
 far=dem(FX,FZ,10); sea=far<=0
 nb=lambda m:(m|np.roll(m,1,0)|np.roll(m,-1,0)|np.roll(m,1,1)|np.roll(m,-1,1))
 l1=nb(~sea); l2=nb(l1); far=np.where(sea,np.where(l1,-6,np.where(l2,-24,-60)),np.maximum(far*C['vs'],2))
+if key=='hehuan': # 遠山 128 m 一格；雲海底下看不到的山谷壓平，省資料量
+    f13=dem(FX,FZ,13,-9999); far=np.maximum(np.where(f13>-9000,f13,dem(FX,FZ,10))-hh.BASE,2440-hh.BASE)
 def sdf(land): # land bool at SS res -> signed distance metres on grid
     a=edt(land)-edt(~land); a=-a*c/SS; return a[SS//2::SS,SS//2::SS][:nz,:nx]
 def coast_land(ways):
@@ -123,6 +128,8 @@ def coast_land(ways):
     a=np.asarray(im); print('coast px land',(a==128).mean(),'sea',(a==64).mean(),'unk',(a==0).mean()); im.save('coast_%s.png'%key); return (a!=64)
 if key=='r139':
     H=dem(XX,ZZ,13)*C['vs']; H=blur(H,1)
+elif key=='hehuan':
+    H=blur(dem(XX,ZZ,13)-hh.BASE,.8)
 elif key=='kenting':
     land=coast_land([w for w in E if (w.get('tags')or{}).get('natural')=='coastline']); D=sdf(land)
     H=blur(dem(XX,ZZ,13),1)*C['vs']; Hl=np.maximum(H,np.minimum(.4+D*.055,3.2)); 
@@ -159,7 +166,12 @@ if key=='dapeng':
     d=np.abs(np.arange(len(y))*10.-b0*10); y+=np.where(d<330,17*(.5+.5*np.cos(np.pi*np.clip((d-30)/300,0,1))),0)
 def sm(y,r):
     k=np.hanning(2*r+3)[1:-1];k/=k.sum();return np.convolve(np.pad(y,r,mode='edge'),k,'valid')
-if key!='dapeng':
+if key=='hehuan':
+    p_=W(*hh.POI['wuling']); y=hh.profile(y,sm,int(np.hypot(X[si,0]-p_[0],X[si,1]-p_[1]).argmin()))
+    for _ in range(3): H=hh.condition(H,XX,ZZ,X[si,0],X[si,1],y-bil(H,gx,gz))
+    e_=y-bil(H,gx,gz); print('cut/fill left: max %.1f rms %.2f'%(np.abs(e_).max(),e_.std()))
+    wood=poly_mask(hh.areas(E,geom,'wood'),x0,z0,nx,nz,c)>0; wood=(blur(wood.reshape(nz,SS,nx,SS).mean((1,3)).astype(float),.6)*15).round(); scree=poly_mask(hh.areas(E,geom,'scree'),x0,z0,nx,nz,c)>0; scree=(blur(scree.reshape(nz,SS,nx,SS).mean((1,3)).astype(float),.6)*15).round(); print('wood %.2f scree %.3f'%((wood>7).mean(),(scree>7).mean()))
+elif key!='dapeng':
     G_=.085 if key=='r139' else .075
     y=sm(y,8)
     for _ in range(400):
@@ -176,14 +188,16 @@ def enc(a,q):
 # far outside corridor quantise coarser
 from math import dist
 res=dict(p0=[round(float(q[0,0]-ctr[0]),2),round(float(q[0,1]-ctr[1]),2)],px=enc((q[:,0]-q[0,0])[None,:],.01),pz=enc((q[:,1]-q[0,1])[None,:],.01),np=len(q),vs=C['vs'],y=enc(y[None,:],.05),ny=len(y),
- g=[round(x0-ctr[0],2),round(z0-ctr[1],2),c,nx,nz],q=.1 if key!='r139' else .2,f=[round(fx0-ctr[0],2),round(fz0-ctr[1],2),256,fnx,fnz])
+ g=[round(x0-ctr[0],2),round(z0-ctr[1],2),c,nx,nz],q=.2 if key in('r139','hehuan') else .1,f=[round(fx0-ctr[0],2),round(fz0-ctr[1],2),fc,fnx,fnz])
 res['h']=enc(H,res['q']);res['fh']=enc(far,2.)
 if 'bridge' in C: res['bridge']=C['bridge']
+if key=='hehuan': res['alt0']=hh.BASE; res['w']=enc(wood,1); res['r']=enc(scree,1)
 def ps(a,b):
     p_=W(a,b);d=np.hypot(X[:,0]-p_[0],X[:,1]-p_[1]);i=int(d.argmin());i=min(i,len(X)-2);t=X[i+1]-X[i];t/=np.hypot(*t);n=(t[1],-t[0]);v=(p_[0]-X[i,0],p_[1]-X[i,1]);return i,round(v[0]*n[0]+v[1]*n[1])
 POI={'kenting':dict(npp=(21.9584,120.7512),nanwan=(21.9590,120.7635),dajian=(21.9588,120.7982),paifang=(21.9467,120.796),dajie0=(21.9470,120.7935),caesar=(21.943,120.8049),xiaowan=(21.9413,120.8047),dayuan=(21.9388,120.8155),sail=(21.9312,120.8238),shadao=(21.9150,120.8405),park=(21.9042,120.8507),light=(21.9022,120.8527),longpan=(21.9277,120.8477),fcs=(21.9405,120.8462),end=(21.957,120.8395)),
 'r139':dict(paifang=(24.0771,120.5489),buddha=(24.0786,120.5489),yinhang=(24.0529,120.5878),t74=(24.0350,120.5900),huatan=(24.0195,120.599),fengshan=(23.9408,120.6376),r148=(23.9685,120.6255),sky=(23.9086,120.6316),hengshan=(23.9000,120.637),chishui=(23.8575,120.6295),shoutian=(23.8317,120.6309)),
-'dapeng':dict(hq=(22.457,120.4788),nw=(22.4600,120.4600),bridge=(22.4502,120.4546),qingzhou=(22.4464,120.456),binwan=(22.4396,120.4749),marina=(22.4384,120.4757),se=(22.4335,120.4835),police=(22.4425,120.4922),kart=(22.4499,120.4868),track=(22.4553,120.481))}[key]
+'dapeng':dict(hq=(22.457,120.4788),nw=(22.4600,120.4600),bridge=(22.4502,120.4546),qingzhou=(22.4464,120.456),binwan=(22.4396,120.4749),marina=(22.4384,120.4757),se=(22.4335,120.4835),police=(22.4425,120.4922),kart=(22.4499,120.4868),track=(22.4553,120.481)),
+'hehuan':hh.POI if key=='hehuan' else 0}[key]
 if key=='dapeng':
     e=(cx+130,cz+42); POI['link']=(la-e[1]/110574,lo+e[0]/(111320*math.cos(math.radians(la)))); e=(cx-256,cz+40); POI['strait']=(la-e[1]/110574,lo+e[0]/(111320*math.cos(math.radians(la))))
 for k,v in POI.items(): i,d=ps(*v); print('  POI',k,'s',i,'d',d,'y %.1f'%y[min(i//10,len(y)-1)])
@@ -196,3 +210,5 @@ im=Image.fromarray(im.clip(0,255).astype(np.uint8)).resize((nx*3,nz*3));d=ImageD
 for i in range(0,len(X),500): d.text(((X[i,0]-x0)/c*3,(X[i,1]-z0)/c*3),str(i),fill='white')
 for k,v in POI.items(): x,z=W(*v); d.text(((x-x0)/c*3,(z-z0)/c*3),k,fill='yellow')
 im.thumbnail((1100,1100)); im.save('prev_%s.png'%key)
+if key=='hehuan':
+    print('profile', ' '.join('%d:%.0f'%(i*10,y[i]) for i in range(0,len(y),20))); g=np.diff(y)/10; print('grade per 400 m',' '.join('%d:%.0f%%'%(i*10,100*g[i:i+40].mean()) for i in range(0,len(g),40)),'peak at',int(y.argmax())*10,y.max())

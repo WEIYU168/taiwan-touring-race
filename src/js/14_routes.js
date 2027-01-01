@@ -1,5 +1,5 @@
-// ───────────────────────── 三條路線 ─────────────────────────
-// 路形、海岸線、地勢都來自真實地圖（09_geo.js，等比例縮小）；這裡只放「沿線是什麼」：分段、土地利用、行道樹、地標、標誌。
+// ───────────────────────── 四條路線 ─────────────────────────
+// 路形、海岸線、地勢都來自真實地圖（09_geo.js，等比例縮小；合歡山是 1：1）；這裡只放「沿線是什麼」：分段、土地利用、行道樹、地標、標誌。
 // s 是縮小後沿路公尺；景點的真實位置用 poiSD('名稱') 取得 [s, d]。
 let ROUTE = null;
 const noBridge = () => 0, noOverride = () => -1;
@@ -154,6 +154,41 @@ const ROUTES = {
     },
     signs: () => [[1500, PL.BROWN2, brown2(6), 2.6, 1.3], [6700, PL.BROWN2, brown2(7), 2.6, 1.3]],
     gates: [{ s: 116, plaque: -1, banner: 0 }, { s: 7640, plaque: -1, banner: 1 }], decal40: [], zebras: [3760], init() { }
+  },
+  // ── 台14甲 合歡山公路：昆陽 → 武嶺 → 小風口（全長 9.4 km，1／1）
+  hehuan: {
+    key: 'hehuan', shield: '台14甲', title: '合歡山 台14甲', sub: '昆陽 → 武嶺 → 小風口', tag: '高山公路・雲海',
+    desc: '台灣最高的公路：從昆陽的連續髮夾彎一路爬升，穿過玉山箭竹草坡與冷杉林，登上海拔 3275 公尺的武嶺；翻過松雪樓、合歡尖山與克難關，再一路下坡到小風口。雲海在腳下，奇萊連峰就在對面。',
+    note: '路形、山勢與森林範圍取自真實地圖與高程資料，水平與垂直都是 1：1；昆陽的髮夾彎稍微放寬，方便過彎。季節設定為 5、6 月：高山杜鵑花季。',
+    sections: [
+      { s0: 0, s1: 1760, name: '昆陽髮夾彎', sub: '連續之字上坡', k0: 27.2, k1: 29.04 },
+      { s0: 1760, s1: 3100, name: '合歡主峰', sub: '主峰登山口・箭竹草坡', k0: 29.04, k1: 30.4 },
+      { s0: 3100, s1: 3900, name: '武嶺', sub: '台灣公路最高點 3275 m', k0: 30.4, k1: 31.23 },
+      { s0: 3900, s1: 5480, name: '松雪樓・合歡尖山', sub: '滑雪山莊・遊客中心', k0: 31.23, k1: 32.91 },
+      { s0: 5480, s1: 6600, name: '石門山・克難關', sub: '稜線與岩壁隘口', k0: 32.91, k1: 34.06 },
+      { s0: 6600, s1: 8300, name: '下坡髮夾彎', sub: '冷杉林・連續下坡', k0: 34.06, k1: 35.78 },
+      { s0: 8300, s1: 8790, name: '小風口', sub: '合歡山管理站', k0: 35.78, k1: 36.28 }],
+    landmarks: [{ s: 1704, name: '昆陽' }, { s: 3026, name: '合歡主峰登山口' }, { s: 3800, name: '武嶺' }, { s: 5104, name: '松雪樓' }, { s: 5562, name: '石門山' }, { s: 6471, name: '克難關' }, { s: 8689, name: '合歡山管理站' }, { s: 8790, name: '小風口' }],
+    zkeys: [{ s: 0, und: 0.45 }, { s: 9200, und: 0.45 }],
+    zones: [
+      { s0: -100, s1: 1760, id: 'kunyang', w: [0.3, 0, 0, 0, 0.7, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 30, ty: 'fir', p: 0.25 }, dens: 1, mix: [['fir', 0.94], ['dead', 0.03], ['rhodoW', 0.03]], pasture: 'fir', pastureP: 0.01 },
+      { s0: 1760, s1: 3100, id: 'zhufeng', dash: 1, w: [0.3, 0, 0, 0, 0.7, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 40, ty: 'fir', p: 0.2 }, dens: 1, mix: [['fir', 0.94], ['dead', 0.03], ['rhodoW', 0.03]], pasture: 'fir', pastureP: 0.006 },
+      { s0: 3100, s1: 3950, id: 'wuling', w: [0.05, 0, 0, 0, 0.95, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 60, ty: 'fir', p: 0.1 }, dens: 0.8, mix: [['fir', 0.95], ['dead', 0.05]], pasture: 'fir', pastureP: 0.003 },
+      { s0: 3950, s1: 5480, id: 'songxue', w: [0.3, 0, 0, 0, 0.7, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 30, ty: 'fir', p: 0.25 }, dens: 1, mix: [['fir', 0.94], ['dead', 0.03], ['rhodoW', 0.03]], pasture: 'fir', pastureP: 0.008 },
+      { s0: 5480, s1: 6600, id: 'shimen', dash: 1, w: [0.1, 0, 0, 0, 0.9, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 50, ty: 'fir', p: 0.12 }, dens: 0.9, mix: [['fir', 0.92], ['dead', 0.05], ['rhodoW', 0.03]], pasture: 'fir', pastureP: 0.005 },
+      { s0: 6600, s1: 8300, id: 'downhill', w: [0.3, 0, 0, 0, 0.7, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 26, ty: 'fir', p: 0.3 }, dens: 1, mix: [['fir', 0.82], ['hemlock', 0.13], ['dead', 0.03], ['rhodoW', 0.02]], pasture: 'fir', pastureP: 0.01 },
+      { s0: 8300, s1: 9400, id: 'xiaofengkou', w: [0.6, 0, 0, 0, 0.4, 0, 0, 0, 0, 0, 0, 0, 0], row: { sp: 16, ty: 'fir', p: 0.45 }, dens: 1, mix: [['fir', 0.58], ['hemlock', 0.38], ['dead', 0.02], ['rhodoW', 0.02]], pasture: 'fir', pastureP: 0.02 }],
+    junctions: [], sStart: 90, sFinish: 8790, sEnd: 9120, kmMin: 28, kmMax: 36, attractS: 3560,
+    hwFn: s => lerp(6.2, 5.1, smooth(180, 320, s)),
+    bridge: noBridge, sea: -999, seaMin: -999, water: null, soil: [1.15, 1.75, 2.1], plainPatch: 0, plainTop: 0, openLand: 1, dry: 0.3, limestone: 0, ponds: 0, mount: [0.4, 0.55, 0.3, 0], foot: [2.2, 0.006, -0.012], silver: 0, bare: [0.95, 1.4], sandTop: [0, 1],
+    // 高山：tree 森林界線（公尺）；雲海頂面 y、起伏、外緣；霧氣沉在哪個高度、遠方霾的濃度
+    alpine: { tree: 2925 }, cloud: { y: -235, amp: 92 }, air: [-235, 0.75],
+    landOverride(s, left, ad, x, z, h) { const q = alpineAt(x, z, h); return q.r > 0.5 ? LU.ROCK : q.w > 0.5 ? LU.FOREST : LU.PASTURE; },
+    streets: [], streetSkip: () => false,
+    vista: [[1630, 1750, 34], [3670, 3800, -34], [5010, 5125, 30], [5040, 5130, -150], [8540, 8720, 30]],
+    kerb: (s, sg) => HHPARK.some(p => Math.sign(p[2]) === sg && s > p[0] && s < p[1]),
+    plan(add, tr) { planHehuan(add, tr); }, signs: () => hehuanSigns(),
+    gates: [{ s: 116, plaque: -1, banner: 0 }, { s: 8790, plaque: -1, banner: 1 }], decal40: [], zebras: [], init() { }
   }
 };
 function applyRoute(key) {

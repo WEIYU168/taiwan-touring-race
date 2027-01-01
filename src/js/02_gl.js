@@ -363,7 +363,7 @@ function texArray(layers, w, h, o = {}) {
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
   const levels = o.mip === false ? 1 : Math.floor(Math.log2(Math.max(w, h))) + 1;
-  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, o.srgb === false ? gl.RGBA8 : gl.SRGB8_ALPHA8, w, h, layers.length);
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, o.srgb === false ? gl.RGBA8 : gl.SRGB8_ALPHA8, w, h, layers.length + (o.extra || 0)); // extra：預留給之後才補上的圖層
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   // flipV：畫布直接上傳時畫布頂端是 v=0，但路牌／建築／路面噴字的模型貼圖座標都以「v=1 在上」寫成（見 canvasPixels），
   // 不翻轉的話所有中文字會上下顛倒，所以這幾組貼圖上傳前先把畫布上下翻成 v=1 在頂端。

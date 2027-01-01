@@ -5,7 +5,7 @@ const DS = 2;
 let S_START = 90, S_FINISH = 9000, S_END = 9300;
 let SECTIONS = [], LANDMARKS = [], ZKEYS = [], ZONES = [];
 // 土地利用代碼
-const LU = { FOREST: 0, TEA: 1, PINE: 2, ORCHARD: 3, PASTURE: 4, BETEL: 5, BAMBOO: 6, TOWN: 7, CYPRESS: 8, VEG: 9, SAND: 10, POND: 11, SCRUB: 12 };
+const LU = { FOREST: 0, TEA: 1, PINE: 2, ORCHARD: 3, PASTURE: 4, BETEL: 5, BAMBOO: 6, TOWN: 7, CYPRESS: 8, VEG: 9, SAND: 10, POND: 11, SCRUB: 12, ROCK: 13 };
 function zoneOf(s) { for (let i = 0; i < ZONES.length; i++) if (s < ZONES[i].s1) return ZONES[i]; return ZONES[ZONES.length - 1]; }
 
 const TR = { n: 0 };
@@ -76,7 +76,7 @@ function realK(s) { for (const c of SECTIONS) if (s < c.s1) return lerp(c.k0, c.
 function sOfRealK(k) { for (const c of SECTIONS) if (k <= c.k1) return lerp(c.s0, c.s1, sat((k - c.k0) / (c.k1 - c.k0))); return S_FINISH; }
 function sectionAt(s) { for (let i = 0; i < SECTIONS.length; i++) if (s < SECTIONS[i].s1) return i; return SECTIONS.length - 1; }
 const _ra = {};
-function realAlt(s) { return trackAt(s, _ra).y / GEO.cur.vs; } // 實際海拔＝遊戲高度 ÷ 垂直比例
+function realAlt(s) { return trackAt(s, _ra).y / GEO.cur.vs + GEO.cur.alt0; } // 實際海拔＝遊戲高度 ÷ 垂直比例（高山路線再加上起算的海拔）
 
 const _zk = {};
 function zoneParams(s, o) { // und：地表小起伏強度

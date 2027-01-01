@@ -1,5 +1,5 @@
 import math,os,urllib.request,concurrent.futures as cf
-R={'kenting':(21.95,120.80,.36,.38,.10,.11),'r139':(23.96,120.62,.36,.55,.17,.10),'dapeng':(22.445,120.47,.30,.45,.05,.055)}
+R={'kenting':(21.95,120.80,.36,.38,.10,.11),'r139':(23.96,120.62,.36,.55,.17,.10),'dapeng':(22.445,120.47,.30,.45,.05,.055),'hehuan':(24.10,121.22,.33,.36,.125,.13)}
 def xy(lat,lon,z): n=2**z; return int((lon+180)/360*n), int((1-math.asinh(math.tan(math.radians(lat)))/math.pi)/2*n)
 J=set()
 for k,(la,lo,a,b,c,d) in R.items():

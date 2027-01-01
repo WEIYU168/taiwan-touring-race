@@ -235,7 +235,7 @@ function buildLeafTex() {
   L.push(mkLeafLayer(S, rgb(118, 120, 66), 24, (P, R) => {
     for (let i = 0; i < 120; i++) { const x0 = S * (0.08 + R() * 0.84), a = (R() - 0.5) * 1.2 + 0.18, h = S * (0.3 + R() * 0.62), g = 0.68 + R() * 0.55, t = R(); P.curve(x0, S - 2, x0 + Math.sin(a) * h * 0.25, S - h * 0.6, x0 + Math.sin(a) * h * 0.8, S - h, 1.7 + R() * 1.4, t < 0.42 ? rgb(168 * g, 150 * g, 88 * g) : rgb(92 * g, 114 * g, 52 * g)); }
   }));
-  TEX.leaf = texArray(L, S, S, { wrap: gl.CLAMP_TO_EDGE });
+  TEX.leaf = texArray(L, S, S, { wrap: gl.CLAMP_TO_EDGE, extra: 6 }); // 預留 6 層給高山植物（10b_alpine）
 }
 
 // ───────────────────────── 建物、標誌貼圖 ─────────────────────────
@@ -395,7 +395,7 @@ function buildPropTex() {
   [c, x] = C(); x.fillStyle = '#fff'; x.fillRect(0, 0, S, S); for (let k = 0; k < 8; k += 2) { x.fillStyle = '#5c5c5c'; x.fillRect(k * 64, 0, 64, S); } streaks(x, 12, 0.12); noiseOver(x, 0.04, 2000); L[12] = c;
   // 27 仿木（水泥仿木欄杆、木棧道）
   [c, x] = C(); x.fillStyle = '#86684a'; x.fillRect(0, 0, S, S); for (let i = 0; i < 420; i++) { const b = 0.55 + R() * 0.6; x.fillStyle = `rgba(${120 * b | 0},${90 * b | 0},${62 * b | 0},0.35)`; x.fillRect(0, R() * S, S, 1 + R() * 5); } for (let k = 0; k < 8; k++) { x.fillStyle = 'rgba(20,12,6,0.5)'; x.fillRect(0, k * 64, S, 4); } L[27] = c;
-  TEX.prop = texArray(L, S, S, { flipV: true }); // 翻正：否則牌樓匾額、路牌、橫幅、店招的字全是倒的
+  TEX.prop = texArray(L, S, S, { flipV: true, extra: 4 }); // 翻正：否則牌樓匾額、路牌、橫幅、店招的字全是倒的
 }
 
 // 路面噴字／標線貼花
