@@ -19,7 +19,7 @@
 | `01_math.js` | 數學、雜訊、mat4、視錐 |
 | `02_gl.js` | WebGL 輔助、共用 GLSL（`GLSL_HEAD` 的 Frame UBO、`GLSL_LIGHT` 的陰影／霧／光照）、`MB` 靜態網格建構器、`Arena` 併批、路線資源追蹤 `RES`／`freeWorld()` |
 | `03_track.js` | 由真實路形建立賽道 `buildTrack()`、土地利用索引 `LU`、里程換算 `realK`、賽車線與速度剖面 `TR.rl`／`TR.rv` |
-| `04_terrain.js` | 地形高度 `terrainHraw`（真實高程＋小起伏＋路旁整平）、土地利用 `landUseAt`、地形網格與著色器 |
+| `04_terrain.js` | 地形高度 `terrainHraw`（真實高程＋小起伏＋路旁整平）、土地利用 `landUseAt`、地形網格與著色器（細地形、30 m 中景、遠景三層） |
 | `05_textures.js` | Canvas 生成的貼圖：地表、葉片、建物／標誌（`PL` 圖層索引）、路面噴字 |
 | `06_road.js` | 路面與路肩網格、標線著色器、貼花 |
 | `07_sky.js` | 大氣散射 LUT、雲、遠山、時段 `TOD` |
@@ -72,6 +72,8 @@
 ## 測試
 
 沒有自動化測試。瀏覽器 console 的 `window.G` 除錯介面**只在 localhost 或網址加 `#debug` 時才存在**（正式網站上不暴露，見 SECURITY.md）：`G.loadRoute('kenting')`、`G.begin()`、`G.sim(n)` 推進 n 個物理步、`G.GAME.autoTest = 0.93` 讓玩家車自動沿賽車線跑（驗證物理能跑完全程）、`G.place(G.GAME.player, s, d)` 傳送、`G.hit(G.GAME.player, dirX, dirZ, 速度)` 模擬一次撞擊。
+
+- 改地形或路線後要檢查「地面有沒有蓋住路」：細地形、30 m 中景（`TERRAIN.mid`）、遠景三層都要比對路面高度。公路切進山壁的地方，中景曾高出路面 5 公尺，把 139 的 7.5–7.75 公里整段蓋掉（v2.2.3 修正，見 `buildBackTerrain()` 的 `under()`）。追車鏡頭在路上不一定看得出來（鑽到地面下時背面不畫），用 `window.__cam` 從上方看最清楚。
 
 ## 已知限制
 

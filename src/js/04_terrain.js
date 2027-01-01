@@ -273,7 +273,10 @@ function backAttrs(x, z, h, slope) {
 function buildBackTerrain() {
   const nt = TR.n, R = TG.R, far = R + 130, near = (x, z) => { let b = 1e18; for (let i = 0; i < nt; i += 14) { const dx = x - TR.x[i], dz = z - TR.z[i], d = dx * dx + dz * dz; if (d < b) b = d; if (d > far * far) i += 14 * Math.floor((Math.sqrt(d) - far) / (14 * TR.seg)); } return Math.sqrt(b); }; // 超過 far 的不需要準確值：離得遠就一次跳過好幾點
   const c = 30, x0 = TG.x0, z0 = TG.z0, nx = Math.ceil((TG.nx - 1) * TG.cell / c) + 1, nz = Math.ceil((TG.nz - 1) * TG.cell / c) + 1;
-  TERRAIN.mid = gridMesh(x0, z0, c, nx, nz, (x, z) => [demAt(x, z), 9 * (1 - smooth(R - 80, far, near(x, z)))], backAttrs, 60);
+  // 中景（30 m 一格）在路廊附近只是墊在細地形下面：每個點都要低過周圍一格內整過地的細地形，
+  // 否則公路切進山壁的地方，粗網格會直接跨過路面，把路和車蓋進草坡裡
+  const k = c / TG.cell, under = (x, z) => { const gx = Math.round((x - TG.x0) / TG.cell), gz = Math.round((z - TG.z0) / TG.cell); let m = 1e9; for (let j = Math.max(0, gz - k); j <= Math.min(TG.nz - 1, gz + k); j++) for (let i = Math.max(0, gx - k); i <= Math.min(TG.nx - 1, gx + k); i++) m = Math.min(m, TG.HR[j * TG.nx + i]); return m - 1.5; };
+  TERRAIN.mid = gridMesh(x0, z0, c, nx, nz, (x, z) => { const h = demAt(x, z), d = near(x, z), low = 9 * (1 - smooth(R - 80, far, d)); return [h, d < 140 ? Math.max(low, h - under(x, z)) : low]; }, backAttrs, 60);
   const F = GEO.cur.far, fc = F.c, x1 = x0 + (nx - 1) * c, z1 = z0 + (nz - 1) * c;
   TERRAIN.far = gridMesh(F.x0 + fc * 2, F.z0 + fc * 2, fc, F.nx - 4, F.nz - 4, (x, z) => { const e = Math.min(x - x0, x1 - x, z - z0, z1 - z); return [demAt(x, z), e > 0 ? 24 + 70 * smooth(fc, fc * 2.5, e) : 0]; }, backAttrs, 0);
 }

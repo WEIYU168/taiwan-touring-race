@@ -65,6 +65,9 @@ node server.js       # 開伺服器測試（或直接開 public/index.html）
 - 高程與海底深度：[Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)（Mapzen，AWS Open Data）。SRTM、GMTED2010 由 U.S. Geological Survey 提供；ETOPO1 由 U.S. National Oceanic and Atmospheric Administration 提供。
 - 產生方式見 `tools/geo/README.md`。
 
+## v2.2.3 更新：139 後段公路不再鑽進草叢
+- 139 稜線約 7.5～7.75 公里處（公路切進山壁的那一段），遠景用的地面高出路面最多 5 公尺，把路和車蓋進草坡裡，現在修正了。路線、操控和其他風景都沒有改變。
+
 ## v2.2.2 更新：煞車聲更真實、更小聲
 - 煞車聲與甩尾聲重做：改成照輪胎磨擦路面的方式算出來，以「沙——」的磨擦聲為主，剛踩下去輕輕「吱」一聲，之後時有時無，並隨車速變慢而變低、變小。舊版是十幾個固定音高疊在一起，聽起來像電子琴。
 - 音量調小：剛踩下的那一聲約少 8 分貝，持續煞車與甩尾約少 10 分貝（聽起來大約一半），不再蓋過引擎和配樂。
